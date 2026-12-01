@@ -2419,6 +2419,18 @@
       },
       "detectedAt": "2026-11-14",
       "status": "pending"
+    },
+    {
+      "code": "4722",
+      "name": "フューチャー",
+      "trigger": "edinetdb_event",
+      "detail": {
+        "eventId": "e5a19a99cb2de9a02b2212904cc0d1b8ba8d8810023003ed749ebeb14375db08",
+        "eventType": "reverse_split",
+        "eventDate": "2026-11-30"
+      },
+      "detectedAt": "2026-12-01",
+      "status": "pending"
     }
   ]
 }

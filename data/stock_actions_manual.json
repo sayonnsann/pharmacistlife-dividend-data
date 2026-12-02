@@ -114,42 +114,6 @@
       "checkedAt": "2026-08-17"
     },
     {
-      "eventId": "3498-2025-09-01-split-1-to-2",
-      "securityCode": "3498",
-      "name": "霞ヶ関キャピタル",
-      "action": "split",
-      "oldShares": 1,
-      "newShares": 2,
-      "effectiveDate": "2025-09-01",
-      "status": "confirmed",
-      "applyDividendAdjustment": true,
-      "epsAdjustedByIssuer": true,
-      "source": {
-        "url": "https://ssl4.eir-parts.net/doc/3498/tdnet/2693699/00.pdf",
-        "type": "issuer_ir"
-      },
-      "note": "edinet-direct側マスター(3498-2025-09-01-split-1-to-2)から自動生成",
-      "checkedAt": "2026-08-15"
-    },
-    {
-      "eventId": "4439-2025-09-01-split-1-to-2",
-      "securityCode": "4439",
-      "name": "東名",
-      "action": "split",
-      "oldShares": 1,
-      "newShares": 2,
-      "effectiveDate": "2025-09-01",
-      "status": "confirmed",
-      "applyDividendAdjustment": true,
-      "epsAdjustedByIssuer": true,
-      "source": {
-        "url": "https://ssl4.eir-parts.net/doc/4439/yuho_pdf/S100X6GX/00.pdf",
-        "type": "issuer_ir"
-      },
-      "note": "edinet-direct側マスター(4439-2025-09-01-split-1-to-2)から自動生成",
-      "checkedAt": "2026-08-15"
-    },
-    {
       "eventId": "3496-2025-10-01-split-1-to-2",
       "securityCode": "3496",
       "name": "アズーム",
@@ -257,24 +221,6 @@
       },
       "note": "edinet-direct側マスター(9399-2025-10-28-split-1-to-10)から自動生成",
       "checkedAt": "2026-08-17"
-    },
-    {
-      "eventId": "2164-2025-11-01-split-1-to-2",
-      "securityCode": "2164",
-      "name": "地域新聞社",
-      "action": "split",
-      "oldShares": 1,
-      "newShares": 2,
-      "effectiveDate": "2025-11-01",
-      "status": "provisional",
-      "applyDividendAdjustment": true,
-      "epsAdjustedByIssuer": null,
-      "source": {
-        "url": "https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100X6X1.pdf",
-        "type": "edinet"
-      },
-      "note": "edinet-direct側マスター(2164-2025-11-01-split-1-to-2)から自動生成",
-      "checkedAt": "2026-09-04"
     },
     {
       "eventId": "9237-2025-11-01-split-1-to-2",
@@ -1013,24 +959,6 @@
       },
       "note": "edinet-direct側マスター(6083-2026-06-01-split-1-to-3)から自動生成",
       "checkedAt": "2026-08-17"
-    },
-    {
-      "eventId": "2164-2026-06-26-split-5-to-9",
-      "securityCode": "2164",
-      "name": "株式会社地域新聞社",
-      "action": "split",
-      "oldShares": 5,
-      "newShares": 9,
-      "effectiveDate": "2026-06-26",
-      "status": "provisional",
-      "applyDividendAdjustment": true,
-      "epsAdjustedByIssuer": null,
-      "source": {
-        "url": "https://www2.jpx.co.jp/disc/21640/140120260529555451.pdf",
-        "type": "jpx"
-      },
-      "note": "edinet-direct側マスター(2164-2026-06-26-split-5-to-9)から自動生成",
-      "checkedAt": "2026-10-05"
     },
     {
       "eventId": "1663-2026-07-01-split-1-to-2",
@@ -2291,6 +2219,24 @@
       },
       "note": "edinet-direct側マスター(6787-2026-11-02-split-1-to-2)から自動生成",
       "checkedAt": "2026-10-05"
+    },
+    {
+      "eventId": "6861-2026-11-21-split-1-to-5",
+      "securityCode": "6861",
+      "name": "株式会社キーエンス",
+      "action": "split",
+      "oldShares": 1,
+      "newShares": 5,
+      "effectiveDate": "2026-11-21",
+      "status": "provisional",
+      "applyDividendAdjustment": true,
+      "epsAdjustedByIssuer": null,
+      "source": {
+        "url": "https://www.keyence.co.jp/pdf/PressRelease_20261029_02.pdf",
+        "type": "issuer_ir"
+      },
+      "note": "edinet-direct側マスター(6861-2026-11-21-split-1-to-5)から自動生成",
+      "checkedAt": "2026-11-29"
     },
     {
       "eventId": "4616-2026-12-01-split-1-to-3",

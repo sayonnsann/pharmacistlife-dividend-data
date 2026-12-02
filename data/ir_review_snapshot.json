@@ -1,7 +1,7 @@
 {
   "pendingSplitEvents": {
     "e5a19a99cb2de9a02b2212904cc0d1b8ba8d8810023003ed749ebeb14375db08": {
-      "attempts": 1,
+      "attempts": 2,
       "code": "4722",
       "edinetCode": "E05033",
       "eventDate": "2026-11-30",
@@ -60,5 +60,5 @@
       "2026"
     ]
   },
-  "updatedAt": "2026-12-01"
+  "updatedAt": "2026-12-02"
 }

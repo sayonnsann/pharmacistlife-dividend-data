@@ -2431,6 +2431,18 @@
       },
       "detectedAt": "2026-12-01",
       "status": "pending"
+    },
+    {
+      "code": "7133",
+      "name": "HYUGA PRIMARY CARE",
+      "trigger": "edinetdb_event",
+      "detail": {
+        "eventId": "af03a59aecd79577fba92c426ebbadd125e179b610c34d1db487a1bc9497a905",
+        "eventType": "reverse_split",
+        "eventDate": "2026-12-04"
+      },
+      "detectedAt": "2026-12-04",
+      "status": "pending"
     }
   ]
 }

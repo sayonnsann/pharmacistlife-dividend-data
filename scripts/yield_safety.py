@@ -114,6 +114,9 @@ def price_as_of_day(value):
 
 
 def forecast_hold_reason(record, events, today, *, forecast_basis=None, price_as_of=None):
+    mixed = record.get("_mixedBasisResolution", {}) if isinstance(record, dict) else {}
+    if mixed.get("basis") == "mixed_basis_unresolved":
+        return "forecast_basis_mixed"
     basis = basis_date(record)
     upper = today + timedelta(days=14)
     lower = basis if basis is not None else today - timedelta(days=400)
@@ -130,6 +133,11 @@ def forecast_hold_reason(record, events, today, *, forecast_basis=None, price_as
     exempt = (forecast_basis == "post_split_adjusted" and price_as_of is not None
               and len(in_window) == 1)
     for effective in in_window:
+        # このイベントはtoday時点の分割後基準へ組み立て済み。
+        # 他のイベントに対する既存の保留は維持する。
+        if (mixed.get("basis") == "composed_mixed_basis"
+                and effective.isoformat() == mixed.get("effectiveDate")):
+            continue
         if exempt and effective <= price_as_of:
             continue
         return "forecast_basis_unknown" if basis is None else "stock_event_after_forecast"

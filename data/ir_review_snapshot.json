@@ -1,15 +1,5 @@
 {
-  "pendingSplitEvents": {
-    "af03a59aecd79577fba92c426ebbadd125e179b610c34d1db487a1bc9497a905": {
-      "attempts": 0,
-      "code": "7133",
-      "edinetCode": "E37198",
-      "eventDate": "2026-12-04",
-      "eventType": "reverse_split",
-      "firstSeenAt": "2026-12-04",
-      "secCode": "7133"
-    }
-  },
+  "pendingSplitEvents": {},
   "suspectYears": {
     "2991": [
       "2021",
@@ -60,5 +50,5 @@
       "2026"
     ]
   },
-  "updatedAt": "2026-12-04"
+  "updatedAt": "2026-12-05"
 }

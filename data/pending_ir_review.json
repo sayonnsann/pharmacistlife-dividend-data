@@ -2443,6 +2443,30 @@
       },
       "detectedAt": "2026-12-04",
       "status": "pending"
+    },
+    {
+      "code": "3371",
+      "name": "ソフトクリエイトホールディングス",
+      "trigger": "edinetdb_event",
+      "detail": {
+        "eventId": "56c5fedda7300139191248cbaefb26f96eb3b596fc5964d44b32e42a8a108dfc",
+        "eventType": "stock_split",
+        "eventDate": "2026-12-07"
+      },
+      "detectedAt": "2026-12-08",
+      "status": "pending"
+    },
+    {
+      "code": "6977",
+      "name": "日本抵抗器製作所",
+      "trigger": "edinetdb_event",
+      "detail": {
+        "eventId": "8b6148e24ee9adc9f179056f1c21a459386eff6e3306a88775911dc8d90a0dce",
+        "eventType": "reverse_split",
+        "eventDate": "2026-12-07"
+      },
+      "detectedAt": "2026-12-08",
+      "status": "pending"
     }
   ]
 }

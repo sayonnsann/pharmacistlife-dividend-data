@@ -1,16 +1,7 @@
 {
   "pendingSplitEvents": {
-    "56c5fedda7300139191248cbaefb26f96eb3b596fc5964d44b32e42a8a108dfc": {
-      "attempts": 1,
-      "code": "3371",
-      "edinetCode": "E05485",
-      "eventDate": "2026-12-07",
-      "eventType": "stock_split",
-      "firstSeenAt": "2026-12-08",
-      "secCode": "3371"
-    },
     "8b6148e24ee9adc9f179056f1c21a459386eff6e3306a88775911dc8d90a0dce": {
-      "attempts": 1,
+      "attempts": 2,
       "code": "6977",
       "edinetCode": "E01906",
       "eventDate": "2026-12-07",
@@ -69,5 +60,5 @@
       "2026"
     ]
   },
-  "updatedAt": "2026-12-08"
+  "updatedAt": "2026-12-09"
 }

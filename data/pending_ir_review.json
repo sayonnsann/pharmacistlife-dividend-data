@@ -2467,6 +2467,18 @@
       },
       "detectedAt": "2026-12-08",
       "status": "pending"
+    },
+    {
+      "code": "4420",
+      "name": "イーソル",
+      "trigger": "edinetdb_event",
+      "detail": {
+        "eventId": "18bf75e64f8b91f42c3b8e5782603964fad263b819adb5153a85c04c532f87ca",
+        "eventType": "reverse_split",
+        "eventDate": "2026-12-10"
+      },
+      "detectedAt": "2026-12-10",
+      "status": "pending"
     }
   ]
 }

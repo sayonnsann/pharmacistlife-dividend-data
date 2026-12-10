@@ -2,8 +2,11 @@ name: 配当チェッカーDBの日次更新
 
 on:
   schedule:
-    # GitHub ActionsのcronはUTC。22:00 UTC = 翌日07:00 JST。
-    - cron: "0 22 * * *"
+    # GitHub ActionsのcronはUTC。22:13 UTC = 翌日07:13 JST。
+    # 毎時0分は混んで何時間も遅れるため、分を半端にずらす（2026-12-10）。
+    - cron: "13 22 * * *"
+    # 予備の2本目: 03:47 UTC = 12:47 JST。その日の取得が済んでいれば何もしない。
+    - cron: "47 3 * * *"
   workflow_dispatch: {}
 
 permissions:
@@ -14,7 +17,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 締め切りの関門（scripts/daily_store_gate.py）。予定の回が JST 22:00 以降に
+  # 着いたとき、またはその日の取得がすでに済んでいるときは、取得をせずに終える。
+  # 遅れた回が日付をまたいで翌日の取得枠を食うのを防ぐ（2026-12-03〜04 の再発防止）。
+  # 手動の起動は止めない。止めた回は success で終わり、update-store ジョブは skipped になる
+  # （ir-review-queue は update-store ジョブが success の回だけを選ぶ）。
+  gate:
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      proceed: ${{ steps.gate.outputs.proceed }}
+    steps:
+      - name: リポジトリを取得
+        uses: actions/checkout@v4
+
+      - name: Pythonをセットアップ
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 締め切りとその日の取得済みを確かめる
+        id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/daily_store_gate.py
+
   update-store:
+    needs: gate
+    if: ${{ needs.gate.outputs.proceed == 'true' }}
     permissions:
       contents: read
       issues: write

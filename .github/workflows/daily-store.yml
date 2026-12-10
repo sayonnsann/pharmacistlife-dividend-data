@@ -20,11 +20,11 @@ jobs:
   # 締め切りの関門（scripts/daily_store_gate.py）。予定の回が JST 22:00 以降に
   # 着いたとき、またはその日の取得がすでに済んでいるときは、取得をせずに終える。
   # 遅れた回が日付をまたいで翌日の取得枠を食うのを防ぐ（2026-12-03〜04 の再発防止）。
-  # 手動の起動は止めない。
+  # 手動の起動は止めない。止めた回は success で終わり、update-store ジョブは skipped になる
+  # （ir-review-queue は update-store ジョブが success の回だけを選ぶ）。
   gate:
     permissions:
-      # 止めた回を自分で取り消すため write（下の「止めた回を取り消す」）。
-      actions: write
+      actions: read
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -44,19 +44,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python scripts/daily_store_gate.py
-
-      # 止めた回を「成功」で終えると、ir-review-queue が「直近の成功ラン」として
-      # 分割イベントのartifactの無いこの回を選び、前の回の分割イベントを見落とす。
-      # そのため止めた回は取り消し(cancelled)で終える。取り消しが効くまで待つ。
-      - name: 止めた回を取り消す
-        if: ${{ steps.gate.outputs.proceed == 'false' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run cancel "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}"
-          sleep 120
-          echo "::error::取り消しが効きませんでした。この回は取得をしていません。"
-          exit 1
 
   update-store:
     needs: gate

@@ -21,7 +21,7 @@ name: 分割・併合の要確認リストを更新
 
 on:
   schedule:
-    # daily-store.yml(22:00 UTC = 07:00 JST完了目安)の後に走らせる。
+    # daily-store.yml(22:13 UTC = 07:13 JST開始の予定)の後に走らせる。
     # 22:40 UTC = 翌07:40 JST。
     - cron: "40 22 * * *"
   workflow_dispatch: {}
@@ -66,16 +66,34 @@ jobs:
             echo "::error::daily-storeの成功ラン一覧を取得できませんでした。"
             exit 1
           fi
-          if ! run_id="$(python3 scripts/daily_store_artifact.py select-run <<<"$run_list")"; then
+          if ! candidates="$(python3 scripts/daily_store_artifact.py select-runs <<<"$run_list")"; then
             echo "::error::daily-storeの成功ラン一覧を解析できませんでした。"
             exit 1
           fi
+          # 締め切りの関門で止めた回も success で終わる（取得の update-store ジョブは skipped）。
+          # 新しい順に見て、update-store ジョブが success の最初の回を選ぶ。
+          run_id=""
+          for candidate in $candidates; do
+            if ! jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${candidate}/jobs?per_page=100" 2>/dev/null)"; then
+              echo "::error::daily-store成功ランのジョブ一覧を取得できませんでした(run-id=${candidate})。"
+              exit 1
+            fi
+            if ! succeeded="$(python3 scripts/daily_store_artifact.py store-job-succeeded <<<"$jobs")"; then
+              echo "::error::daily-store成功ランのジョブ一覧を解析できませんでした(run-id=${candidate})。"
+              exit 1
+            fi
+            if [[ "$succeeded" == "true" ]]; then
+              run_id="$candidate"
+              break
+            fi
+            echo "取得をしていない回（締め切りの関門で止めた回）を飛ばします(run-id=${candidate})。"
+          done
           if [[ -z "$run_id" ]]; then
-            echo "::error::作成から36時間以内のdaily-store成功ランがありません。"
+            echo "::error::作成から36時間以内に、取得まで済んだdaily-store成功ランがありません。"
             exit 1
           fi
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
-          echo "36時間以内で最も新しいdaily-store成功ランを選択しました(run-id=$run_id)。"
+          echo "36時間以内で、取得まで済んだ最も新しいdaily-store成功ランを選択しました(run-id=$run_id)。"
 
       - name: daily-storeのartifact一覧を確認
         id: check_split_event_artifact

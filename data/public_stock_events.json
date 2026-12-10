@@ -1,5 +1,5 @@
 {
- "asOfDate": "2026-12-10",
+ "asOfDate": "2026-12-11",
  "events": [
   {
    "code": "1301",
@@ -26768,6 +26768,15 @@
    "sourceDocId": "S100Y5YH"
   },
   {
+   "code": "7500",
+   "effectiveDate": "2027-01-01",
+   "kind": "split",
+   "newShares": 10.0,
+   "oldShares": 1.0,
+   "recordDate": null,
+   "sourceDocId": null
+  },
+  {
    "code": "7502",
    "effectiveDate": "2014-04-01",
    "kind": "split",
@@ -34364,6 +34373,15 @@
    "sourceDocId": "S1009YD0"
   },
   {
+   "code": "9731",
+   "effectiveDate": "2027-01-01",
+   "kind": "split",
+   "newShares": 2.0,
+   "oldShares": 1.0,
+   "recordDate": null,
+   "sourceDocId": null
+  },
+  {
    "code": "9733",
    "effectiveDate": "2023-04-01",
    "kind": "split",
@@ -35130,5 +35148,5 @@
   }
  ],
  "schemaVersion": 1,
- "sourceSha256": "5a41b0e429b673b7a859f94e7b4fea70ecdcd13e08432afc56aed0a9f2a6722e"
+ "sourceSha256": "a9970a924a3a96ba8de6bbbef2bfc9a2119b21044033f413ffb55dd70ad49e2b"
 }

@@ -1064,6 +1064,16 @@ def load_stock_actions(
             if event.get("action") != "split":
                 raise ValueError(f"{label}.actionがsplitではありません")
             reject_legacy_split_field_names(event, label)
+            if "applyYieldNumerator" in event and type(event["applyYieldNumerator"]) is not bool:
+                raise ValueError(f"{label}.applyYieldNumeratorがtrue/falseではありません")
+            if event.get("applyYieldNumerator") is False:
+                reason = event.get("yieldNumeratorExclusion")
+                if not isinstance(reason, str) or not reason.strip():
+                    raise ValueError(f"{label}.yieldNumeratorExclusionが空または文字列ではありません")
+            elif "yieldNumeratorExclusion" in event:
+                raise ValueError(
+                    f"{label}.yieldNumeratorExclusionはapplyYieldNumerator=falseの行にだけ指定できます"
+                )
             if event.get("status") not in ("confirmed", "provisional"):
                 continue
 
@@ -1291,6 +1301,11 @@ def split_adjustment(
                 "auditDecision": audit.get("decision"),
                 "auditReasons": audit.get("reasons", []),
                 "auditReasonLabels": audit.get("reasonLabels", []),
+                **{
+                    key: event[key]
+                    for key in ("applyYieldNumerator", "yieldNumeratorExclusion")
+                    if key in event
+                },
             }
         )
     return {
@@ -1398,25 +1413,47 @@ def yield_numerator_factor(
     active_adjustments: list[dict[str, Any]] | None,
     today: date,
     override_event_ids: frozenset[str] = frozenset(),
+    override_precedence_event_ids: set[str] | None = None,
 ) -> float:
     """分子専用。系列・EPS/BPS用のadjustmentは変更しない。
 
     年度末より後、または明示指定されたイベントだけを対象にする。
     dpsRestatedは最新年度の株数基準を保証しないため使わない。
     調整済みの照合は銘柄・比率と、効力日の7日前〜当日の権利落ち日で行う。
+    overrideの優先記録は、実際に採用したイベントだけをbuild単位の集合へ集める。
     """
     legacy = adjustment["dividendFactor"] if adjustment else 1.0
     if adjustment is None:
         return legacy
+    numerator_events = [
+        event for event in adjustment["events"]
+        if event.get("applyYieldNumerator") is not False
+        or event["eventId"] in override_event_ids
+    ]
+    if len(numerator_events) != len(adjustment["events"]):
+        # 元年度などが不足する従来計算でも、明示的な分子除外を守る。
+        legacy = math.prod(
+            event["adjustmentFactor"] for event in numerator_events
+            if event.get("applyDividendAdjustment") is True
+            and finite_number(event.get("adjustmentFactor")) is not None
+        )
     if (active_adjustments is None or type(source_year) is not int
             or not 1 <= source_year <= 9999
             or type(fiscal_month) is not int or not 1 <= fiscal_month <= 12):
+        if override_precedence_event_ids is not None:
+            override_precedence_event_ids.update(
+                event["eventId"] for event in numerator_events
+                if event.get("applyYieldNumerator") is False
+                and event["eventId"] in override_event_ids
+                and event.get("applyDividendAdjustment") is True
+                and finite_number(event.get("adjustmentFactor")) is not None
+            )
         print(f"::warning::利回り分子 {code}: 元年度・決算月・調整状態不足、従来計算")
         return legacy
     period_end = (date(source_year, 12, 31) if fiscal_month == 12 else
                   date(source_year, fiscal_month + 1, 1) - timedelta(days=1))
     factor = 1.0
-    for event in adjustment["events"]:
+    for event in numerator_events:
         effective = date.fromisoformat(event["effectiveDate"])
         if effective > today or event.get("applyDividendAdjustment") is not True:
             continue
@@ -1433,6 +1470,10 @@ def yield_numerator_factor(
         ):
             continue
         factor *= event_factor
+        if (override_precedence_event_ids is not None
+                and event.get("applyYieldNumerator") is False
+                and event["eventId"] in override_event_ids):
+            override_precedence_event_ids.add(event["eventId"])
     return factor
 
 
@@ -1441,6 +1482,7 @@ def daily_csv_yield_numerator(
     adjustment: dict[str, Any] | None, *, fiscal_month: int | None,
     active_adjustments: list[dict[str, Any]] | None, today: date,
     override_event_ids: frozenset[str],
+    override_precedence_event_ids: set[str] | None = None,
 ) -> float | None:
     """af37c5ccのE列計算。安全装置の比較値とフォールバックで共用する。"""
     if adjustment is not None and finite_number(raw) is not None:
@@ -1449,6 +1491,7 @@ def daily_csv_yield_numerator(
             source_year=load_yield_source_year(code, REPOSITORY_ROOT / "edinet"),
             fiscal_month=fiscal_month, active_adjustments=active_adjustments,
             today=today, override_event_ids=override_event_ids,
+            override_precedence_event_ids=override_precedence_event_ids,
         )
     return raw
 
@@ -2476,6 +2519,7 @@ def create_database(
         load_yield_split_adjustments(prices_url, allow_missing_active=True)
     )
     yield_overrides = load_yield_numerator_overrides(DEFAULT_YIELD_NUMERATOR_OVERRIDES)
+    override_precedence_event_ids: set[str] = set()
     # kouhaitou-dbが株価のみ更新ワークフロー（前場寄付/後場引けの1日2回）を
     # 導入している場合、隣にある price_update_meta.json からセッション名を読む。
     # 無い/取れない場合は「afternoon_close」（従来の1日1回更新=終値相当）に
@@ -2848,6 +2892,7 @@ def create_database(
                         adjustment, fiscal_month=fiscal.get("fiscalMonth"),
                         active_adjustments=yield_split_adjustments, today=today,
                         override_event_ids=yield_overrides,
+                        override_precedence_event_ids=override_precedence_event_ids,
                     )
                     guard_reason = yield_split_guard_reason(
                         code, numerator, previous,
@@ -3151,6 +3196,11 @@ def create_database(
         raise
 
     yield_safety.summary(f"予想利回りの空欄化: {forecast_holds}社 / 基準日不明: {forecast_unknown_holds}社")
+    yield_safety.summary(
+        "利回りの分子: 印(applyYieldNumerator=false)より override を優先="
+        f"{len(override_precedence_event_ids)}件 / eventId: "
+        + (" ".join(sorted(override_precedence_event_ids)) or "-")
+    )
     if yield_guard_report_path is not None:
         # ビルドで実際に使った記録を渡す。再取得で検出日・比率がずれないようにする。
         from audit_yield_numerator import audit_fiscal_payloads

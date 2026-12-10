@@ -1,13 +1,13 @@
 {
   "pendingSplitEvents": {
-    "8b6148e24ee9adc9f179056f1c21a459386eff6e3306a88775911dc8d90a0dce": {
-      "attempts": 2,
-      "code": "6977",
-      "edinetCode": "E01906",
-      "eventDate": "2026-12-07",
+    "18bf75e64f8b91f42c3b8e5782603964fad263b819adb5153a85c04c532f87ca": {
+      "attempts": 1,
+      "code": "4420",
+      "edinetCode": "E34321",
+      "eventDate": "2026-12-10",
       "eventType": "reverse_split",
-      "firstSeenAt": "2026-12-08",
-      "secCode": "6977"
+      "firstSeenAt": "2026-12-10",
+      "secCode": "4420"
     }
   },
   "suspectYears": {
@@ -60,5 +60,5 @@
       "2026"
     ]
   },
-  "updatedAt": "2026-12-09"
+  "updatedAt": "2026-12-10"
 }

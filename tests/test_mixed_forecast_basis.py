@@ -1,0 +1,278 @@
+"""基準混在の判定からSQLiteの帯・棒・利回りまでを通す回帰テスト。"""
+import copy
+import io
+import json
+import sqlite3
+import sys
+from contextlib import redirect_stdout
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from fiscal_fixtures import annual_report_fixture
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import build_store as store
+
+
+TODAY = date(2026, 11, 1)
+RECORD = dict(forecastDividend=30, forecastInterimDividend=60,
+              forecastFinalDividend=30, forecastPeriod="2027年3月期(予)",
+              forecastFiscalYear=2027, lastFetchedAt="2026-08-01")
+
+
+def split(day="2026-10-01", *, code="1234", new=2, old=1, record_date=None):
+    return dict(code=code, effectiveDate=day, newShares=new, oldShares=old,
+                kind="split" if new > old else "consolidation",
+                recordDate=record_date, sourceDocId=None)
+
+
+def build(tmp_path, records=None, events=None, *, today=TODAY, overrides=None,
+          fiscal_month=3, stock_actions=None):
+    records = records if records is not None else {"1234": dict(RECORD)}
+    events = events if events is not None else [split()]
+    original = copy.deepcopy(records)
+    public = tmp_path / "public_stock_events.json"
+    public.write_text(json.dumps(dict(schemaVersion=1, asOfDate=today.isoformat(),
+                                     sourceSha256="a" * 64, events=events)))
+    # Use the strict production loader (it accepts only recordDate=None).
+    (tmp_path / "public_stock_events.received.json").write_text("{}")
+    path = tmp_path / "stocks.sqlite"
+    output = io.StringIO()
+    with (
+        patch.object(store, "load_daily_prices", return_value=(
+            {code: 2000 for code in records}, {}, today.isoformat())),
+        patch.object(store, "load_price_session_meta", return_value=None),
+        patch.object(store, "load_yield_split_adjustments", return_value=[]),
+        patch.object(store, "load_yield_numerator_overrides", return_value={}),
+        redirect_stdout(output),
+    ):
+        store.create_database(
+            path, [{"code": code, "name": code} for code in records], {}, {}, records,
+            [Path("fixture")] * 4, "fixture.csv", today=today,
+            forecast_overrides=overrides, public_events_path=public,
+            stock_actions_by_code=stock_actions,
+            fiscal_by_code=annual_report_fixture({
+                code: dict(series={2025: 10}, fiscalMonth=fiscal_month,
+                           connectionStatus="direct", connectionReason="テスト",
+                           externalSource=None, externalYears=[])
+                for code in records}),
+        )
+    assert records == original
+    with sqlite3.connect(path) as conn:
+        payloads = {code: dict(json.loads(raw), forecastYieldColumn=yield_)
+                    for code, yield_, raw in conn.execute(
+                        "SELECT code,forecast_yield,payload FROM stocks")}
+    return payloads, output.getvalue()
+
+
+def assert_forecast(payload, annual, *, basis="composed_mixed_basis", year="2027"):
+    assert payload["forecastDividend"] == annual
+    assert payload["forecastBasis"] == basis
+    assert payload["forecastYield"] == round(annual / 2000 * 100, 2)
+    assert payload["forecastYieldColumn"] == payload["forecastYield"]
+    assert "forecastYieldHoldReason" not in payload
+    assert payload["annualPending"][year]["value"] == annual
+    assert payload["annualPartial"][year] == annual
+    if basis != "raw":
+        assert payload["annualPending"][year]["basis"] == basis
+
+
+def assert_held(payload):
+    assert payload["forecastDividend"] is None
+    assert payload["forecastYield"] is None
+    assert payload["forecastYieldColumn"] is None
+    assert payload["forecastBasis"] == "mixed_basis_unresolved"
+    assert payload["forecastYieldHoldReason"] == "forecast_basis_mixed"
+    assert payload["annualPending"] == {}
+    assert payload["annualPartial"] == {}
+
+
+@pytest.mark.parametrize("today", [date(2026, 10, 1), TODAY])
+def test_march_split_composes_all_outputs(tmp_path, today):
+    payloads, output = build(tmp_path, events=[split()], today=today)
+    p = payloads["1234"]
+    assert_forecast(p, 60)
+    assert p["annualPending"]["2027"]["interim"] == 30
+    assert p["annualPending"]["2027"]["final"] == 30
+    assert "自動で直した=1社 空欄=0社" in output
+
+
+@pytest.mark.parametrize("events,today", [
+    ([], TODAY),
+    ([split()], date(2026, 9, 30)),
+    ([split(), split("2026-11-01")], TODAY),
+    ([split(old=2, new=1)], TODAY),
+    ([split(), split("2026-11-01", old=2, new=1)], TODAY),
+    ([split("2026-07-01")], TODAY),
+    ([split("2026-09-30")], TODAY),
+])
+def test_unresolved_suspicions_hold_all_outputs(tmp_path, events, today):
+    payloads, output = build(tmp_path, events=events, today=today)
+    assert_held(payloads["1234"])
+    assert "予想利回りの空欄化: 1社 / 基準日不明: 0社" in output
+    assert "自動で直した=0社 空欄=1社" in output
+
+
+def test_december_low_ratio_is_held(tmp_path):
+    record = dict(RECORD, forecastDividend=97.5, forecastInterimDividend=86.5,
+                  forecastFinalDividend=97.5, forecastFiscalYear=2026,
+                  forecastPeriod="2026年12月期")
+    payloads, _ = build(tmp_path, {"1234": record}, [split(new=4)], fiscal_month=12)
+    assert_held(payloads["1234"])
+
+
+@pytest.mark.parametrize("interim,accepted", [(24, True), (150, True),
+                                            (23.99, False), (150.01, False)])
+def test_ratio_boundaries_are_inclusive(tmp_path, interim, accepted):
+    payloads, _ = build(tmp_path, {"1234": dict(RECORD, forecastInterimDividend=interim)})
+    if accepted:
+        assert_forecast(payloads["1234"], interim / 2 + 30)
+    else:
+        assert_held(payloads["1234"])
+
+
+@pytest.mark.parametrize("metadata,basis,annual", [
+    (dict(forecastSplitFactor=2, forecastSplitEffectiveDate="2026-10-01"),
+     "post_split_composed", 60),
+    (dict(forecastSplitFactor=2), "raw", 30),
+    (dict(forecastSplitEffectiveDate="2026-10-01"), "raw", 30),
+])
+def test_source_metadata_keeps_existing_path(tmp_path, metadata, basis, annual):
+    # Fetch after the event so the old yield guard does not obscure the result.
+    record = dict(RECORD, lastFetchedAt="2026-11-01", **metadata)
+    payloads, output = build(tmp_path, {"1234": record})
+    assert_forecast(payloads["1234"], annual, basis=basis)
+    assert "自動で直した=0社 空欄=0社 一覧のみ(中間=期末=年間)=0社" in output
+
+
+@pytest.mark.parametrize("interim,final,annual", [(23, 23, 23), (23.1, 23, 23),
+                                                (40, 44, 84)])
+def test_equal_legs_are_listed_and_normal_forecasts_unchanged(tmp_path, interim, final, annual):
+    record = dict(RECORD, forecastInterimDividend=interim, forecastFinalDividend=final,
+                  forecastDividend=annual, lastFetchedAt="2026-11-01")
+    payloads, output = build(tmp_path, {"1234": record})
+    assert_forecast(payloads["1234"], annual, basis="raw")
+    count = 1 if annual == 23 else 0
+    assert f"一覧のみ(中間=期末=年間)={count}社" in output
+    assert "自動で直した=0社 空欄=0社" in output
+
+
+@pytest.mark.parametrize("period,year,month,day,expected_year", [
+    (None, 2027, 3, "2026-10-01", "2027"),
+    ("2026年12月期", 2026, 12, "2026-07-01", "2026"),
+    ("2027年1月期", 2027, 1, "2026-08-01", "2027"),
+    ("2026年8月期", 2026, 8, "2026-03-01", "2026"),
+    ("2027年3月期", 2027, 3, "2027-03-31", "2027"),
+])
+def test_period_and_interim_month_end_dates(tmp_path, period, year, month, day, expected_year):
+    record = dict(RECORD, forecastPeriod=period, forecastFiscalYear=year)
+    payloads, _ = build(tmp_path, {"1234": record}, [split(day)],
+                        today=date(2027, 4, 1), fiscal_month=month)
+    assert_forecast(payloads["1234"], 60, year=expected_year)
+
+
+@pytest.mark.parametrize("day", ["2026-03-31", "2027-04-01"])
+def test_events_outside_fiscal_period_do_not_qualify(tmp_path, day):
+    payloads, _ = build(tmp_path, events=[split(day)], today=date(2027, 4, 1))
+    assert_held(payloads["1234"])
+
+
+def test_only_events_inside_fiscal_period_count(tmp_path):
+    payloads, _ = build(tmp_path, events=[split("2026-03-31"), split(), split("2027-04-01")])
+    assert_forecast(payloads["1234"], 60)
+
+
+def test_composed_bar_is_not_adjusted_again_when_fiscal_month_is_missing(tmp_path):
+    record = dict(RECORD, forecastFiscalYear=2026, forecastPeriod="2026年12月期")
+    action = dict(securityCode="1234", eventId="1234-test", action="split",
+                  oldShares=1, newShares=2, effectiveDate="2026-10-01",
+                  status="confirmed", epsAdjustedByIssuer=False,
+                  applyDividendAdjustment=True, source={"url": "https://example.com"})
+    payloads, _ = build(tmp_path, {"1234": record}, fiscal_month=None,
+                        stock_actions={"1234": [action]})
+    assert_forecast(payloads["1234"], 60, year="2026")
+
+
+def test_composition_does_not_exempt_another_event_from_yield_guard(tmp_path):
+    payloads, _ = build(tmp_path, events=[split(), split("2027-04-01")],
+                        today=date(2027, 4, 1))
+    p = payloads["1234"]
+    assert p["forecastDividend"] == p["annualPartial"]["2027"] == 60
+    assert p["forecastBasis"] == "composed_mixed_basis"
+    assert p["forecastYield"] is None
+    assert p["forecastYieldHoldReason"] == "stock_event_after_forecast"
+
+
+@pytest.mark.parametrize("period,year,month", [(None, 2027, None),
+                                            ("不明", 2027, 3), ("2027年13月期", 2027, 3)])
+def test_unknown_period_is_held(tmp_path, period, year, month):
+    payloads, _ = build(tmp_path, {"1234": dict(RECORD, forecastPeriod=period,
+                                               forecastFiscalYear=year)}, fiscal_month=month)
+    assert_held(payloads["1234"])
+
+
+def test_all_eleven_registered_overrides_keep_the_previous_outputs(tmp_path):
+    codes = "3091 3099 4641 5706 7242 8316 8361 9074 9987 4746 6861".split()
+    overrides = store.load_forecast_overrides(ROOT / "data/forecast_overrides.json")
+    records, expected = {}, {}
+    for code in codes:
+        entry = overrides[code]
+        records[code] = dict(RECORD, forecastFiscalYear=entry["fiscalYear"],
+                             forecastPeriod=entry["periodLabel"],
+                             forecastDividend=entry["finalDividend"],
+                             forecastInterimDividend=entry["interimDividend"],
+                             forecastFinalDividend=entry["finalDividend"],
+                             lastFetchedAt="2026-12-01")
+        applied = store.apply_forecast_override(code, records[code], overrides)
+        assert applied["forecastSource"] == "manual_override"
+        detected, category = store.detect_mixed_forecast_basis(applied, [], today=date(2026, 12, 1))
+        assert detected is applied and category is None
+        expected[code] = (
+            store.forecast_values(applied, 2000, today=date(2026, 12, 1)),
+            store.pending_dividends(applied, {2025}, today=date(2026, 12, 1)),
+        )
+    payloads, output = build(tmp_path, records, [split(code=code) for code in codes],
+                             overrides=overrides, today=date(2026, 12, 1))
+    for code in codes:
+        p = payloads[code]
+        entry = overrides[code]
+        assert_forecast(p, entry["forecastDividend"], basis="raw", year=str(entry["fiscalYear"]))
+        assert p["forecastSource"] == "manual_override"
+        values, pending = expected[code]
+        assert (p["forecastDividend"], p["forecastYield"], p["forecastBasis"]) == (
+            values[0], values[1], values[4])
+        assert p["annualPending"] == pending
+    assert "自動で直した=0社 空欄=0社 一覧のみ(中間=期末=年間)=0社" in output
+
+
+def test_summary_has_only_counts_codes_and_estimation_notice(tmp_path, monkeypatch):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    records = {"1234": dict(RECORD), "5678": dict(RECORD),
+               "9999": dict(RECORD, forecastDividend=23, forecastInterimDividend=23,
+                            forecastFinalDividend=23, lastFetchedAt="2026-11-01")}
+    _, output = build(tmp_path, records, [split()])
+    expected = ("予想の基準混在: 自動で直した=1社 空欄=1社 "
+                "一覧のみ(中間=期末=年間)=1社 中間の基準日は推定 / "
+                "自動で直した: 1234 / 空欄: 5678 / 一覧のみ(中間=期末=年間): 9999")
+    line = next(line for line in output.splitlines() if line.startswith("予想の基準混在:"))
+    assert line == expected
+    assert expected in summary.read_text()
+
+
+# The production loader rejects a non-null recordDate today, so the recordDate
+# rule is exercised on the detector directly (kept for when the loader starts
+# carrying record dates).
+@pytest.mark.parametrize("record_date,category", [
+    ("2026-09-30", "自動で直した"), ("2026-10-01", "自動で直した"), ("2026-09-29", "空欄"),
+])
+def test_detector_record_date_rule(record_date, category):
+    record, got = store.detect_mixed_forecast_basis(
+        dict(RECORD), [split(record_date=record_date)], today=TODAY, fiscal_month=3)
+    assert got == category
+    resolved = store.forecast_on_price_basis(record, today=TODAY)
+    assert resolved["value"] == (60 if category == "自動で直した" else None)

@@ -63,6 +63,47 @@ def select_recent_successful_run(
     return max(eligible, key=lambda item: item[0])[1]
 
 
+def select_recent_successful_runs(
+    runs: Any,
+    *,
+    now: datetime | None = None,
+    max_age: timedelta = MAX_RUN_AGE,
+) -> list[str]:
+    """期間内の success の回を、新しい順にすべて返す。
+
+    daily-store の締め切りの関門で止めた回も success で終わるため（取得の
+    update-store ジョブは skipped）、呼び出し側は新しい順に見て、update-store
+    ジョブが success の最初の回を選ぶ（store_job_succeeded）。
+    """
+    remaining = list(runs) if isinstance(runs, list) else runs
+    selected: list[str] = []
+    while True:
+        run_id = select_recent_successful_run(remaining, now=now, max_age=max_age)
+        if run_id is None:
+            return selected
+        selected.append(run_id)
+        remaining = [run for run in remaining if str(run.get("databaseId")) != run_id]
+
+
+STORE_JOB_NAME = "update-store"
+
+
+def store_job_succeeded(response: Any) -> bool:
+    """Actions の jobs API の応答で、取得の update-store ジョブが success か。"""
+    pages = response if isinstance(response, list) else [response]
+    if not pages:
+        raise ValueError("jobs response must contain at least one page")
+    for page in pages:
+        if not isinstance(page, dict) or not isinstance(page.get("jobs"), list):
+            raise ValueError("each jobs response page must contain a jobs array")
+        for job in page["jobs"]:
+            if not isinstance(job, dict):
+                raise ValueError("each job must be a JSON object")
+            if job.get("name") == STORE_JOB_NAME and job.get("conclusion") == "success":
+                return True
+    return False
+
+
 def has_split_event_artifact(response: Any) -> bool:
     """Return whether the Actions run artifact API lists split-event-feed."""
     pages = response if isinstance(response, list) else [response]
@@ -81,7 +122,10 @@ def has_split_event_artifact(response: Any) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("select-run", "has-artifact"))
+    parser.add_argument(
+        "operation",
+        choices=("select-run", "select-runs", "has-artifact", "store-job-succeeded"),
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -90,6 +134,11 @@ def main(argv: list[str] | None = None) -> int:
             run_id = select_recent_successful_run(document)
             if run_id is not None:
                 print(run_id)
+        elif args.operation == "select-runs":
+            for run_id in select_recent_successful_runs(document):
+                print(run_id)
+        elif args.operation == "store-job-succeeded":
+            print("true" if store_job_succeeded(document) else "false")
         else:
             print("true" if has_split_event_artifact(document) else "false")
     except (json.JSONDecodeError, ValueError) as error:

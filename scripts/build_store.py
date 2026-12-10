@@ -13,6 +13,7 @@ import re
 import sqlite3
 import subprocess
 import tempfile
+from calendar import monthrange
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -2008,6 +2009,81 @@ def legs_match_annual(
     return abs(float(interim) + float(final) - float(annual)) <= tolerance
 
 
+def detect_mixed_forecast_basis(
+    record: Any, events: list[dict[str, Any]], *, today: date,
+    fiscal_month: int | None = None,
+) -> tuple[Any, str | None]:
+    """分割情報のない予想だけを検査し、共通の解決結果と集計区分を返す。
+
+    元の記録は変更しない。中間基準日は期末の6か月前の月末と推定する。
+    証拠が不足する疑い例は、帯・棒・利回りのすべてで年間値を保留する。
+    """
+    if (not isinstance(record, dict)
+            or record.get("forecastSource") == "manual_override"
+            or record.get("forecastSplitFactor") is not None
+            or record.get("forecastSplitEffectiveDate") is not None):
+        return record, None
+    interim = bounded(record.get("forecastInterimDividend"), 0, 1_000_000)
+    final = bounded(record.get("forecastFinalDividend"), 0, 1_000_000)
+    annual = bounded(record.get("forecastDividend"), 0, 1_000_000)
+    if interim is None or interim <= 0 or final is None or final <= 0 or annual is None:
+        return record, None
+    tolerance = max(0.01, abs(float(annual)) * 0.005)
+    if (abs(annual - final) > tolerance
+            or legs_match_annual(interim, final, annual)):
+        return record, None
+    if abs(interim - final) <= tolerance:
+        return record, "一覧のみ(中間=期末=年間)"
+
+    result = dict(record)
+    resolved = {"value": None, "basis": "mixed_basis_unresolved",
+                "interim": None, "final": None}
+    result["_mixedBasisResolution"] = resolved
+    held = (result, "空欄")
+
+    period = record.get("forecastPeriod")
+    if isinstance(period, str) and period.strip():
+        match = re.search(r"(\d{4})年(\d{1,2})月期", period)
+        if match is None:
+            return held
+        year, month = map(int, match.groups())
+    else:
+        year, month = record.get("forecastFiscalYear"), fiscal_month
+    if (type(year) is not int or not 2 <= year <= 9999
+            or type(month) is not int or not 1 <= month <= 12):
+        return held
+    period_end = date(year, month, monthrange(year, month)[1])
+    previous_end = date(year - 1, month, monthrange(year - 1, month)[1])
+    interim_month = (month - 7) % 12 + 1
+    interim_year = year if month > 6 else year - 1
+    interim_date = date(interim_year, interim_month,
+                        monthrange(interim_year, interim_month)[1])
+    in_period = [event for event in events
+                 if previous_end < yield_safety.iso_day(event["effectiveDate"]) <= period_end]
+    # split以外が1件でもあれば、複合した株数基準は推定しない。
+    if len(in_period) != 1 or in_period[0].get("kind") != "split":
+        return held
+    event = in_period[0]
+    effective = yield_safety.iso_day(event["effectiveDate"])
+    record_date = event.get("recordDate")
+    if (effective <= interim_date or today < effective
+            or (record_date is not None and yield_safety.iso_day(record_date) < interim_date)):
+        return held
+    old, new = event.get("oldShares"), event.get("newShares")
+    if not yield_safety.positive(old) or not yield_safety.positive(new) or new <= old:
+        return held
+    composed_interim = float(interim) / (float(new) / float(old))
+    if not 0.4 <= composed_interim / float(final) <= 2.5:
+        return held
+    total = bounded(round(composed_interim + float(final), 4), 0, 1_000_000)
+    if total is None:
+        return held
+    resolved.update(value=total, basis="composed_mixed_basis",
+                    interim=round(composed_interim, 4), final=final,
+                    effectiveDate=effective.isoformat())
+    return result, "自動で直した"
+
+
 def forecast_on_price_basis(record: Any, *, today: date) -> dict[str, Any]:
     """予想配当を、株価と同じ株数基準に揃えて返す。
 
@@ -2039,11 +2115,15 @@ def forecast_on_price_basis(record: Any, *, today: date) -> dict[str, Any]:
                   post_split_adjusted … 分割日以降。API側の分割後年間値
                   post_split_composed … 分割日以降。中間÷係数 + 期末
                   raw                 … 分割の予定なし、または判断材料なし
+                  composed_mixed_basis … 公開イベントで検証した基準混在の組み立て
+                  mixed_basis_unresolved … 基準混在の疑いを解消できず保留
       interim … value と同じ株数基準に揃えた中間（取れなければNone）
       final   … 同じく期末
     """
     if not isinstance(record, dict):
         return {"value": None, "basis": "raw", "interim": None, "final": None}
+    if "_mixedBasisResolution" in record:
+        return dict(record["_mixedBasisResolution"])
 
     raw_value = bounded(record.get("forecastDividend"), 0, 1_000_000)
     interim = bounded(record.get("forecastInterimDividend"), 0, 1_000_000)
@@ -2222,7 +2302,10 @@ def pending_dividends(
         and acceptable(forecast_year)
         and str(forecast_year) not in result
     ):
-        forecast_factor = factor_for(forecast_year)
+        # 公開イベントでtodayの株数基準へ揃えた結果は帯と同じ値を使う。
+        # 決算月が不明なときの台帳の安全側補正を重ねると、棒だけ二重調整になる。
+        forecast_factor = (1.0 if resolved["basis"] == "composed_mixed_basis"
+                           else factor_for(forecast_year))
         entry: dict[str, Any] = {
             "value": round(float(forecast) * forecast_factor, 4),
             "kind": "forecast",
@@ -2462,6 +2545,9 @@ def create_database(
     previous_payloads = yield_safety.previous_payloads(database_path)
     yield_drops = []
     forecast_holds = forecast_unknown_holds = 0
+    mixed_basis_codes: dict[str, list[str]] = {
+        "自動で直した": [], "空欄": [], "一覧のみ(中間=期末=年間)": [],
+    }
     # Validate the input before projection/calculation can discard corrupt cells.
     validate_financial_records(financials)
     financial_by_code, skipped_financials = index_by_code(
@@ -2595,6 +2681,12 @@ def create_database(
                 forecast_record = apply_forecast_override(
                     code, forecasts.get(code), forecast_overrides or {}
                 )
+                forecast_record, mixed_category = detect_mixed_forecast_basis(
+                    forecast_record, public_events.get(code, []), today=today,
+                    fiscal_month=fiscal_record.get("fiscalMonth") if fiscal_record else None,
+                )
+                if mixed_category is not None:
+                    mixed_basis_codes[mixed_category].append(code)
                 (
                     forecast_dividend,
                     forecast_yield,
@@ -2608,7 +2700,7 @@ def create_database(
                     forecast_record, public_events.get(code, []), today,
                     forecast_basis=forecast_basis,
                     price_as_of=yield_safety.price_as_of_day(price_session_as_of),
-                ) if forecast_dividend is not None else None
+                ) if forecast_dividend is not None or mixed_category == "空欄" else None
                 if forecast_hold:
                     forecast_yield = None
                     forecast_holds += 1
@@ -3151,6 +3243,13 @@ def create_database(
         raise
 
     yield_safety.summary(f"予想利回りの空欄化: {forecast_holds}社 / 基準日不明: {forecast_unknown_holds}社")
+    yield_safety.summary(
+        "予想の基準混在: "
+        + " ".join(f"{category}={len(codes)}社" for category, codes in mixed_basis_codes.items())
+        + " 中間の基準日は推定 / "
+        + " / ".join(f"{category}: {','.join(sorted(codes)) or 'なし'}"
+                     for category, codes in mixed_basis_codes.items())
+    )
     if yield_guard_report_path is not None:
         # ビルドで実際に使った記録を渡す。再取得で検出日・比率がずれないようにする。
         from audit_yield_numerator import audit_fiscal_payloads

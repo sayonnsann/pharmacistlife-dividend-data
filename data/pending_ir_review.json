@@ -2479,6 +2479,30 @@
       },
       "detectedAt": "2026-12-10",
       "status": "pending"
+    },
+    {
+      "code": "4413",
+      "name": "ボードルア",
+      "trigger": "edinetdb_event",
+      "detail": {
+        "eventId": "50b3087bb942940b602a3e880a32736fcbcb1b3e89e53a9d475ba8a3edb3cd8c",
+        "eventType": "reverse_split",
+        "eventDate": "2026-12-11"
+      },
+      "detectedAt": "2026-12-11",
+      "status": "pending"
+    },
+    {
+      "code": "7475",
+      "name": "アルビス",
+      "trigger": "edinetdb_event",
+      "detail": {
+        "eventId": "af014dc44d65b42a9017ce76bbe84997477b1b75c0c3c9da6ac070d75c6f553d",
+        "eventType": "reverse_split",
+        "eventDate": "2026-12-11"
+      },
+      "detectedAt": "2026-12-11",
+      "status": "pending"
     }
   ]
 }

@@ -2009,9 +2009,20 @@ def legs_match_annual(
     return abs(float(interim) + float(final) - float(annual)) <= tolerance
 
 
+MIXED_BASIS_NO_SHARE_EVENT = "一覧のみ(期末=年間・株数イベントなし)"
+
+
+def _ledger_day(value: Any) -> date | None:
+    try:
+        return yield_safety.iso_day(value)
+    except ValueError:
+        return None
+
+
 def detect_mixed_forecast_basis(
     record: Any, events: list[dict[str, Any]], *, today: date,
     fiscal_month: int | None = None,
+    ledger_events: Sequence[dict[str, Any]] = (),
 ) -> tuple[Any, str | None]:
     """分割情報のない予想だけを検査し、共通の解決結果と集計区分を返す。
 
@@ -2060,6 +2071,18 @@ def detect_mixed_forecast_basis(
                         monthrange(interim_year, interim_month)[1])
     in_period = [event for event in events
                  if previous_end < yield_safety.iso_day(event["effectiveDate"]) <= period_end]
+    # 株数が変わるイベント（split・併合）が予想期の中に1件も無ければ、株数基準は
+    # 混ざりようがない。期末の欄に年間の合計が入った取得元のくせ
+    # （end_equals_annual_no_share_event）とみなし、年間をそのまま出して一覧にだけ残す。
+    # 利回り用台帳（manual・extracted）は公開イベントより先に入る行があるので両方を見る。
+    # 台帳の行は action を問わず数える（数え過ぎは空欄の側に倒れるだけ）。
+    ledger_in_period = [
+        event for event in ledger_events
+        if (day := _ledger_day(event.get("effectiveDate"))) is not None
+        and previous_end < day <= period_end
+    ]
+    if not in_period and not ledger_in_period:
+        return record, MIXED_BASIS_NO_SHARE_EVENT
     # split以外が1件でもあれば、複合した株数基準は推定しない。
     if len(in_period) != 1 or in_period[0].get("kind") != "split":
         return held
@@ -2532,6 +2555,7 @@ def create_database(
     forecast_overrides: dict[str, Any] | None = None,
     yield_guard_report_path: Path | None = None,
     public_events_path: Path | None = None,
+    share_event_ledger_by_code: dict[str, list[dict[str, Any]]] | None = None,
 ) -> tuple[int, int, int]:
     today = today or datetime.now(JST).date()
     try:
@@ -2547,6 +2571,7 @@ def create_database(
     forecast_holds = forecast_unknown_holds = 0
     mixed_basis_codes: dict[str, list[str]] = {
         "自動で直した": [], "空欄": [], "一覧のみ(中間=期末=年間)": [],
+        MIXED_BASIS_NO_SHARE_EVENT: [],
     }
     # Validate the input before projection/calculation can discard corrupt cells.
     validate_financial_records(financials)
@@ -2684,6 +2709,10 @@ def create_database(
                 forecast_record, mixed_category = detect_mixed_forecast_basis(
                     forecast_record, public_events.get(code, []), today=today,
                     fiscal_month=fiscal_record.get("fiscalMonth") if fiscal_record else None,
+                    # 効力日前の台帳の行も見る（7500 のように公開イベントより先に入る分割）
+                    ledger_events=(share_event_ledger_by_code
+                                   if share_event_ledger_by_code is not None
+                                   else stock_actions_by_code).get(code, []),
                 )
                 if mixed_category is not None:
                     mixed_basis_codes[mixed_category].append(code)
@@ -3274,6 +3303,8 @@ def main() -> None:
     stock_actions = load_stock_actions(
         stock_action_paths, fallback_events=stock_action_fallbacks
     )
+    # 予想の基準混在の判定用。効力日がまだ来ていない行も含めた台帳全体。
+    share_event_ledger = load_stock_actions(stock_action_paths, as_of=date(9999, 12, 31))
     forecasts = load_forecasts(args.forecasts)
     forecast_overrides = load_forecast_overrides(args.forecast_overrides)
     count, matched, frozen = create_database(
@@ -3299,6 +3330,7 @@ def main() -> None:
         forecast_overrides=forecast_overrides,
         yield_guard_report_path=args.yield_guard_report,
         public_events_path=REPOSITORY_ROOT / "data/public_stock_events.json",
+        share_event_ledger_by_code=share_event_ledger,
     )
     size = args.output.stat().st_size
     print(f"生成完了: {args.output}")

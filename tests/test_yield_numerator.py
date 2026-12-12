@@ -25,6 +25,58 @@ def event(day='2026-04-01', old=1, new=2, **kwargs):
                 **kwargs)
 
 
+EXCLUSION_REASON = 'effective_date_not_after_fiscal_series_end'
+
+
+class YieldNumeratorFlagLoadingTest(unittest.TestCase):
+    def load(self, **fields):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'actions.json'
+            path.write_text(json.dumps({'events': [event(**fields)]}))
+            return store.load_stock_actions(path, as_of=date(2026, 10, 4))['1234'][0]
+
+    def test_apply_flag_requires_json_boolean(self):
+        for value in (None, 0, 1, 0.0, 1.0, 'false', 'true', '', [], {}):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'applyYieldNumerator'):
+                self.load(applyYieldNumerator=value)
+
+    def test_false_requires_nonempty_string_reason(self):
+        with self.assertRaisesRegex(ValueError, 'yieldNumeratorExclusion'):
+            self.load(applyYieldNumerator=False)
+        for reason in ('', ' \t\n', None, False, 0, 1, [], {}):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, 'yieldNumeratorExclusion'):
+                self.load(applyYieldNumerator=False, yieldNumeratorExclusion=reason)
+
+    def test_reason_requires_explicit_false(self):
+        for fields in ({}, {'applyYieldNumerator': True}):
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, 'yieldNumeratorExclusion'):
+                self.load(**fields, yieldNumeratorExclusion=EXCLUSION_REASON)
+
+    def test_valid_flags_and_absent_fields_are_preserved(self):
+        for fields in ({}, {'applyYieldNumerator': True},
+                       dict(applyYieldNumerator=False, yieldNumeratorExclusion=EXCLUSION_REASON)):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.load(**fields), event(**fields))
+
+    def test_payload_copies_only_present_fields_and_keeps_factors(self):
+        base = store.split_adjustment([self.load()])
+        self.assertEqual(set(base['events'][0]), {
+            'eventId', 'effectiveDate', 'oldShares', 'newShares', 'adjustmentFactor',
+            'status', 'applyDividendAdjustment', 'epsAdjustedByIssuer', 'sourceUrl',
+            'sourceType', 'sourceDocID', 'sourceDocIDs', 'auditDecision',
+            'auditReasons', 'auditReasonLabels',
+        })
+        for fields in ({'applyYieldNumerator': True},
+                       dict(applyYieldNumerator=False, yieldNumeratorExclusion=EXCLUSION_REASON)):
+            with self.subTest(fields=fields):
+                adjustment = store.split_adjustment([self.load(**fields)])
+                self.assertEqual(adjustment['events'], [{**base['events'][0], **fields}])
+                self.assertEqual(adjustment['dividendFactor'], .5)
+                self.assertEqual(adjustment['epsBpsFactor'], .5)
+                self.assertEqual({k: v for k, v in adjustment.items() if k != 'events'},
+                                 {k: v for k, v in base.items() if k != 'events'})
+
+
 class YieldNumeratorTest(unittest.TestCase):
     def factor(self, events, **kwargs):
         args = dict(source_year=2026, fiscal_month=3, active_adjustments=[],
@@ -42,6 +94,72 @@ class YieldNumeratorTest(unittest.TestCase):
             self.assertEqual(self.factor([event(day)]), expected)
         self.assertEqual(self.factor([event(old=3, new=1)]), 3)
         self.assertEqual(self.factor([event('2024-02-29')], source_year=2024, fiscal_month=2), 1)
+
+    def test_false_excludes_post_period_split_while_true_and_absent_keep_it(self):
+        # 2026-04-01 is after the source period end (2026-03-31).
+        self.assertEqual(self.factor([event(applyYieldNumerator=False,
+                                            yieldNumeratorExclusion=EXCLUSION_REASON)]), 1)
+        self.assertEqual(self.factor([event(applyYieldNumerator=True)]), .5)
+        self.assertEqual(self.factor([event()]), .5)
+
+    def test_override_takes_priority_over_false_before_and_after_period_end(self):
+        for day in ('2026-02-21', '2026-03-31', '2026-04-01'):
+            plain = event(day)
+            flagged = {**plain, 'applyYieldNumerator': False,
+                       'yieldNumeratorExclusion': EXCLUSION_REASON}
+            overrides = frozenset({plain['eventId']})
+            with self.subTest(day=day):
+                self.assertEqual(self.factor([flagged]), 1)
+                self.assertEqual(self.factor([flagged], override_event_ids=frozenset({'another-event'})), 1)
+                self.assertEqual(self.factor([flagged], override_event_ids=overrides), .5)
+                self.assertEqual(self.factor([flagged], override_event_ids=overrides),
+                                 self.factor([plain], override_event_ids=overrides))
+
+    def test_false_override_still_respects_existing_eligibility_rules(self):
+        e = event(applyYieldNumerator=False, yieldNumeratorExclusion=EXCLUSION_REASON)
+        overrides = frozenset({e['eventId']})
+        for args in (dict(today=date(2026, 3, 31)),
+                     dict(active_adjustments=[dict(code='1234', execution_date='2026-03-30', ratio=2)])):
+            with self.subTest(args=args):
+                self.assertEqual(self.factor([e], override_event_ids=overrides, **args), 1)
+        e['applyDividendAdjustment'] = False
+        self.assertEqual(self.factor([e], override_event_ids=overrides), 1)
+
+    def test_false_is_respected_even_in_legacy_fallback(self):
+        flagged = event(applyYieldNumerator=False, yieldNumeratorExclusion=EXCLUSION_REASON)
+        plain = event('2025-01-01', new=3)
+        for args in (dict(active_adjustments=None), dict(source_year=None),
+                     dict(fiscal_month=None), dict(fiscal_month=13)):
+            with self.subTest(args=args), redirect_stdout(io.StringIO()):
+                self.assertEqual(self.factor([flagged], **args), 1)
+                self.assertAlmostEqual(self.factor([plain, flagged], **args), 1 / 3)
+                self.assertAlmostEqual(self.factor([plain, flagged], **args,
+                                                  override_event_ids=frozenset({flagged['eventId']})), 1 / 6)
+
+    def test_override_collection_tracks_only_used_events_and_deduplicates_calls(self):
+        flagged = event(applyYieldNumerator=False, yieldNumeratorExclusion=EXCLUSION_REASON)
+        overrides = frozenset({flagged['eventId']})
+        for args, expected in (
+            ({}, {flagged['eventId']}),
+            (dict(active_adjustments=None), {flagged['eventId']}),
+            (dict(source_year=None), {flagged['eventId']}),
+            (dict(today=date(2026, 3, 31)), set()),
+            (dict(active_adjustments=[dict(code='1234', execution_date='2026-03-30', ratio=2)]), set()),
+        ):
+            collected = set()
+            with self.subTest(args=args), redirect_stdout(io.StringIO()) as log:
+                for _ in range(2):
+                    self.factor([flagged], override_event_ids=overrides,
+                                override_precedence_event_ids=collected, **args)
+                self.assertEqual(collected, expected)
+                self.assertNotIn('より override を優先=', log.getvalue())
+        for args in ({}, dict(active_adjustments=None)):
+            collected = set()
+            disabled = {**flagged, 'applyDividendAdjustment': False}
+            with self.subTest(args=args), redirect_stdout(io.StringIO()):
+                self.assertEqual(self.factor([disabled], override_event_ids=overrides,
+                    override_precedence_event_ids=collected, **args), 1)
+                self.assertEqual(collected, set())
 
     def test_active_match_requires_code_date_and_ratio(self):
         active = dict(code='1234', execution_date='2026-04-01', ratio=2)
@@ -213,6 +331,125 @@ class YieldNumeratorOverrideIntegrationTest(unittest.TestCase):
         return dict(fiscalMonth=3, series=series, appliedActions=applied or [],
                     externalSource=None, externalYears=[], connectionStatus='connected',
                     connectionReason='fixture')
+
+    def check_historical_flag_shape(self, code, month, splits, raw_dps, annual, *,
+                                    flagged_dates=None, absent_dps=None):
+        dates = [day for day, old, new in splits]
+        flagged_dates = set(dates if flagged_dates is None else flagged_dates)
+        fiscal = self.fiscal(annual, [{'effectiveDate': day} for day in dates])
+        fiscal['fiscalMonth'] = month
+        results = []
+        # Read each synthetic ledger through the real loader before building SQLite.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'actions.json'
+            for mode in ('absent', 'plain', 'excluded'):
+                events = []
+                for day, old, new in splits:
+                    if mode == 'absent' and day in flagged_dates:
+                        continue
+                    e = event(day, old=old, new=new)
+                    e['securityCode'] = code
+                    if mode == 'excluded' and day in flagged_dates:
+                        e.update(applyYieldNumerator=False, yieldNumeratorExclusion=EXCLUSION_REASON)
+                    events.append(e)
+                path.write_text(json.dumps({'events': events}))
+                loaded = store.load_stock_actions(path, as_of=date(2026, 10, 4))
+                results.append(self.build(
+                    {'dividendPerShare': raw_dps}, loaded.get(code, []), code=code,
+                    fiscal=fiscal, dividend=raw_dps[str(max(annual))], source_year=max(annual)))
+        absent, plain, excluded = results
+        expected_annual = {str(year): value for year, value in annual.items()}
+        self.assertEqual(absent['dividendPerShare'], raw_dps if absent_dps is None else absent_dps)
+        self.assertNotEqual(excluded['dividendPerShare'], absent['dividendPerShare'])
+        self.assertEqual(excluded['dividendPerShare'], plain['dividendPerShare'])
+        self.assertEqual(excluded['dividendPerShare'], expected_annual)
+        for payload in results:
+            self.assertEqual(payload['annual'], expected_annual)
+            self.assertEqual(payload['dividendYield'], annual[max(annual)] / 10)
+            self.assertEqual(payload['dividendYieldBasis'], dict(
+                source='fiscal_series', fiscalYear=max(annual), annualDividend=annual[max(annual)]))
+        self.assertEqual(excluded['annual'], absent['annual'])
+        self.assertEqual(excluded['dividendYieldBasis']['annualDividend'],
+                         absent['dividendYieldBasis']['annualDividend'])
+        self.assertEqual(excluded['dividendYield'], absent['dividendYield'])
+
+    def test_flag_preserves_per_share_adjustment_and_applied_annual_shape_a(self):
+        # 3498 shape: August FY ending 2025-08-31; keep the latest split in every ledger.
+        self.check_historical_flag_shape(
+            '9123', 8, [('2019-09-01', 1, 2), ('2021-09-01', 1, 2), ('2025-09-01', 1, 2)],
+            {'2018': 320, '2020': 200, '2024': 120, '2025': 160},
+            {2018: 40, 2020: 50, 2024: 60, 2025: 80},
+            flagged_dates={'2019-09-01', '2021-09-01'},
+            absent_dps={'2018': 160, '2020': 100, '2024': 60, '2025': 80})
+
+    def test_flag_preserves_per_share_adjustment_and_applied_annual_shape_b(self):
+        # Synthetic code; March FY ending 2026-03-31, two historical splits.
+        self.check_historical_flag_shape(
+            '9456', 3, [('2017-01-21', 1, 2), ('2019-11-21', 1, 2)],
+            {'2016': 160, '2017': 100, '2019': 60, '2026': 80},
+            {2016: 40, 2017: 50, 2019: 30, 2026: 80})
+
+    def test_flag_preserves_per_share_adjustment_and_applied_annual_shape_c(self):
+        # 4439 shape: August FY ending 2025-08-31; only the 2024 split is flagged/removed.
+        self.check_historical_flag_shape(
+            '9789', 8, [('2024-09-01', 1, 2), ('2025-09-01', 1, 2)],
+            {'2023': 160, '2024': 176, '2025': 96},
+            {2023: 40, 2024: 44, 2025: 48},
+            flagged_dates={'2024-09-01'},
+            absent_dps={'2023': 80, '2024': 88, '2025': 48})
+
+    def test_flag_preserves_per_share_adjustment_and_applied_annual_shape_d(self):
+        # 2164 shape: August FY ending 2026-08-31, including the non-integer 5-to-9 split.
+        self.check_historical_flag_shape(
+            '9876', 8, [('2025-11-01', 1, 2), ('2026-06-26', 5, 9)],
+            {'2024': 144, '2025': 180, '2026': 60},
+            {2024: 40, 2025: 50, 2026: 60})
+
+    def test_override_summary_lists_unique_ids_once_and_resets_between_builds(self):
+        events = [event(day, applyYieldNumerator=False, yieldNumeratorExclusion=EXCLUSION_REASON)
+                  for day in ('2026-04-01', '2026-02-21')]
+        expected = ('利回りの分子: 印(applyYieldNumerator=false)より override を優先=2件'
+                    ' / eventId: 2026-02-21 2026-04-01')
+        # Simulate repeated period calculations with the same build-scoped collector.
+        calculate = store.daily_csv_yield_numerator
+
+        def repeated(*args, **kwargs):
+            calculate(*args, **kwargs)
+            return calculate(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as directory:
+            overrides = Path(directory) / 'overrides.json'
+            overrides.write_text(json.dumps(dict(schemaVersion=1, events=[
+                dict(eventId=e['eventId'], reason='fixture', checkedAt='2026-10-04')
+                for e in events])))
+            summary = Path(directory) / 'summary.md'
+            with (mock.patch.object(store, 'DEFAULT_YIELD_NUMERATOR_OVERRIDES', overrides),
+                  mock.patch.object(store, 'daily_csv_yield_numerator', side_effect=repeated),
+                  mock.patch.dict(store.os.environ, {'GITHUB_STEP_SUMMARY': str(summary)})):
+                with redirect_stdout(io.StringIO()) as log:
+                    self.build({}, events, fiscal=self.fiscal({2026: 10}))
+                self.assertEqual([line for line in log.getvalue().splitlines()
+                                  if 'より override を優先=' in line], [expected])
+                self.assertEqual(summary.read_text().splitlines().count(expected), 1)
+                # A second build in the same process must start with an empty set.
+                with redirect_stdout(io.StringIO()) as log:
+                    self.build({}, [], fiscal=self.fiscal({2026: 10}))
+                self.assertEqual([line for line in log.getvalue().splitlines()
+                                  if 'より override を優先=' in line], [
+                    '利回りの分子: 印(applyYieldNumerator=false)より override を優先=0件 / eventId: -'])
+
+    def test_override_summary_is_zero_when_flag_and_override_do_not_overlap(self):
+        for fields, overrides in (({}, frozenset({'2026-04-01'})),
+                                 ({'applyYieldNumerator': True}, frozenset({'2026-04-01'})),
+                                 (dict(applyYieldNumerator=False, yieldNumeratorExclusion=EXCLUSION_REASON),
+                                  frozenset({'another-event'}))):
+            with (self.subTest(fields=fields),
+                  mock.patch.object(store, 'load_yield_numerator_overrides', return_value=overrides),
+                  redirect_stdout(io.StringIO()) as log):
+                self.build({}, [event(**fields)], fiscal=self.fiscal({2026: 10}))
+            self.assertEqual([line for line in log.getvalue().splitlines()
+                              if 'より override を優先=' in line], [
+                '利回りの分子: 印(applyYieldNumerator=false)より override を優先=0件 / eventId: -'])
 
 
     def test_8227_uses_series_despite_csv_override(self):

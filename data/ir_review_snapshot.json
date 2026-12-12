@@ -1,16 +1,7 @@
 {
   "pendingSplitEvents": {
-    "18bf75e64f8b91f42c3b8e5782603964fad263b819adb5153a85c04c532f87ca": {
-      "attempts": 2,
-      "code": "4420",
-      "edinetCode": "E34321",
-      "eventDate": "2026-12-10",
-      "eventType": "reverse_split",
-      "firstSeenAt": "2026-12-10",
-      "secCode": "4420"
-    },
     "50b3087bb942940b602a3e880a32736fcbcb1b3e89e53a9d475ba8a3edb3cd8c": {
-      "attempts": 1,
+      "attempts": 2,
       "code": "4413",
       "edinetCode": "E37133",
       "eventDate": "2026-12-11",
@@ -19,7 +10,7 @@
       "secCode": "4413"
     },
     "af014dc44d65b42a9017ce76bbe84997477b1b75c0c3c9da6ac070d75c6f553d": {
-      "attempts": 1,
+      "attempts": 2,
       "code": "7475",
       "edinetCode": "E02832",
       "eventDate": "2026-12-11",
@@ -78,5 +69,5 @@
       "2026"
     ]
   },
-  "updatedAt": "2026-12-11"
+  "updatedAt": "2026-12-12"
 }

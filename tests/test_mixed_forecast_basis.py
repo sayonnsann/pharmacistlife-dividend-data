@@ -31,7 +31,7 @@ def split(day="2026-10-01", *, code="1234", new=2, old=1, record_date=None):
 
 
 def build(tmp_path, records=None, events=None, *, today=TODAY, overrides=None,
-          fiscal_month=3, stock_actions=None):
+          fiscal_month=3, stock_actions=None, share_ledger=None):
     records = records if records is not None else {"1234": dict(RECORD)}
     events = events if events is not None else [split()]
     original = copy.deepcopy(records)
@@ -55,6 +55,7 @@ def build(tmp_path, records=None, events=None, *, today=TODAY, overrides=None,
             [Path("fixture")] * 4, "fixture.csv", today=today,
             forecast_overrides=overrides, public_events_path=public,
             stock_actions_by_code=stock_actions,
+            share_event_ledger_by_code=share_ledger,
             fiscal_by_code=annual_report_fixture({
                 code: dict(series={2025: 10}, fiscalMonth=fiscal_month,
                            connectionStatus="direct", connectionReason="テスト",
@@ -102,7 +103,6 @@ def test_march_split_composes_all_outputs(tmp_path, today):
 
 
 @pytest.mark.parametrize("events,today", [
-    ([], TODAY),
     ([split()], date(2026, 9, 30)),
     ([split(), split("2026-11-01")], TODAY),
     ([split(old=2, new=1)], TODAY),
@@ -175,10 +175,14 @@ def test_period_and_interim_month_end_dates(tmp_path, period, year, month, day, 
     assert_forecast(payloads["1234"], 60, year=expected_year)
 
 
+# 予想期の外のイベントは組み立てにも空欄にも使わない。予想期の中に株数が変わる
+# イベントが無いので、期末の欄に年間が入った取得元のくせとして年間をそのまま出す。
 @pytest.mark.parametrize("day", ["2026-03-31", "2027-04-01"])
 def test_events_outside_fiscal_period_do_not_qualify(tmp_path, day):
-    payloads, _ = build(tmp_path, events=[split(day)], today=date(2027, 4, 1))
-    assert_held(payloads["1234"])
+    payloads, output = build(tmp_path, events=[split(day)], today=date(2027, 4, 1))
+    assert payloads["1234"]["forecastDividend"] == 30
+    assert payloads["1234"]["forecastBasis"] != "mixed_basis_unresolved"
+    assert f"{store.MIXED_BASIS_NO_SHARE_EVENT}=1社" in output
 
 
 def test_only_events_inside_fiscal_period_count(tmp_path):
@@ -255,10 +259,12 @@ def test_summary_has_only_counts_codes_and_estimation_notice(tmp_path, monkeypat
     records = {"1234": dict(RECORD), "5678": dict(RECORD),
                "9999": dict(RECORD, forecastDividend=23, forecastInterimDividend=23,
                             forecastFinalDividend=23, lastFetchedAt="2026-11-01")}
-    _, output = build(tmp_path, records, [split()])
+    _, output = build(tmp_path, records, [split(), split("2026-07-01", code="5678")])
     expected = ("予想の基準混在: 自動で直した=1社 空欄=1社 "
-                "一覧のみ(中間=期末=年間)=1社 中間の基準日は推定 / "
-                "自動で直した: 1234 / 空欄: 5678 / 一覧のみ(中間=期末=年間): 9999")
+                "一覧のみ(中間=期末=年間)=1社 一覧のみ(期末=年間・株数イベントなし)=0社 "
+                "中間の基準日は推定 / "
+                "自動で直した: 1234 / 空欄: 5678 / 一覧のみ(中間=期末=年間): 9999 / "
+                "一覧のみ(期末=年間・株数イベントなし): なし")
     line = next(line for line in output.splitlines() if line.startswith("予想の基準混在:"))
     assert line == expected
     assert expected in summary.read_text()
@@ -276,3 +282,95 @@ def test_detector_record_date_rule(record_date, category):
     assert got == category
     resolved = store.forecast_on_price_basis(record, today=TODAY)
     assert resolved["value"] == (60 if category == "自動で直した" else None)
+
+
+# --- 期末の欄に年間の合計が入った取得元のくせ（株数が変わるイベントが無い会社） ---
+# 6301 の形: 中間の実績と期末の予想が同じで、年間＝中間＋期末。取得元の期末の欄に
+# 年間の合計が入ると「年間＝期末・中間≠期末」になり、混在と取り違えていた。
+KOMATSU_SHAPE = dict(RECORD, forecastDividend=190, forecastInterimDividend=95,
+                     forecastFinalDividend=190)
+
+
+def ledger_row(day, *, action="split", old=1, new=2, code="1234"):
+    return dict(securityCode=code, eventId=f"{code}-{day}-{action}", action=action,
+                oldShares=old, newShares=new, effectiveDate=day, status="confirmed",
+                epsAdjustedByIssuer=False, applyDividendAdjustment=True,
+                source={"url": "https://example.com"})
+
+
+def test_end_equals_annual_without_share_event_keeps_annual(tmp_path):
+    payloads, output = build(tmp_path, {"1234": dict(KOMATSU_SHAPE)}, events=[])
+    p = payloads["1234"]
+    assert p["forecastDividend"] == 190
+    assert p["forecastYield"] == round(190 / 2000 * 100, 2)
+    assert p["forecastBasis"] != "mixed_basis_unresolved"
+    assert "forecastYieldHoldReason" not in p
+    assert "自動で直した=0社 空欄=0社" in output
+    assert f"{store.MIXED_BASIS_NO_SHARE_EVENT}=1社" in output
+    assert f"{store.MIXED_BASIS_NO_SHARE_EVENT}: 1234" in output
+
+
+def test_detect_returns_record_unchanged_without_share_event():
+    record = dict(KOMATSU_SHAPE)
+    result, category = store.detect_mixed_forecast_basis(
+        record, [], today=TODAY, fiscal_month=3)
+    assert result is record
+    assert "_mixedBasisResolution" not in result
+    assert category == store.MIXED_BASIS_NO_SHARE_EVENT
+
+
+def test_single_split_in_period_still_composes(tmp_path):
+    payloads, output = build(tmp_path, events=[split()])
+    assert_forecast(payloads["1234"], 60)
+    assert f"{store.MIXED_BASIS_NO_SHARE_EVENT}=0社" in output
+
+
+def test_consolidation_only_stays_held(tmp_path):
+    payloads, output = build(tmp_path, events=[split(old=2, new=1)])
+    assert_held(payloads["1234"])
+    assert "空欄=1社" in output
+
+
+@pytest.mark.parametrize("day,action,old,new", [
+    ("2026-10-01", "split", 1, 2),          # 効力日を過ぎた台帳だけの分割
+    ("2027-01-01", "split", 1, 10),         # 公開イベントより先に入る、効力日前の分割（7500 の形）
+    ("2026-10-01", "consolidation", 2, 1),  # 台帳だけの併合
+])
+def test_ledger_only_share_event_stays_held(tmp_path, day, action, old, new):
+    row = ledger_row(day, action=action, old=old, new=new)
+    payloads, output = build(tmp_path, {"1234": dict(KOMATSU_SHAPE)}, events=[],
+                             share_ledger={"1234": [row]})
+    assert_held(payloads["1234"])
+    assert "空欄=1社" in output
+    assert f"{store.MIXED_BASIS_NO_SHARE_EVENT}=0社" in output
+
+
+def test_ledger_row_outside_period_does_not_hold(tmp_path):
+    row = ledger_row("2027-04-01")
+    payloads, _ = build(tmp_path, {"1234": dict(KOMATSU_SHAPE)}, events=[],
+                        share_ledger={"1234": [row]})
+    assert payloads["1234"]["forecastDividend"] == 190
+
+
+def test_main_passes_ledger_including_future_rows(monkeypatch):
+    captured = {}
+    calls = []
+
+    def fake_load(paths, *, as_of=None, fallback_events=None):
+        calls.append(as_of)
+        return {"1234": [{"as_of": as_of}]}
+
+    def fake_create(*args, **kwargs):
+        captured.update(kwargs)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(store, "load_stock_actions", fake_load)
+    monkeypatch.setattr(store, "create_database", fake_create)
+    for name in ("load_json", "load_tickers", "load_fiscal_dividends",
+                 "load_calendar_dividends", "load_forecasts", "load_forecast_overrides"):
+        monkeypatch.setattr(store, name, lambda *a, **k: {})
+    monkeypatch.setattr(sys, "argv", ["build_store.py"])
+    with pytest.raises(SystemExit):
+        store.main()
+    assert date(9999, 12, 31) in calls
+    assert captured["share_event_ledger_by_code"] == {"1234": [{"as_of": date(9999, 12, 31)}]}

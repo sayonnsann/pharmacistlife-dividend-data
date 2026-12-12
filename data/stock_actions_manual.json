@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "note": "edinet-direct側マスターから配当利回り補正に必要なイベントを自動生成した派生台帳。イベントのnoteは公開用定型文のみを出力する。",
-  "adjustmentRule": "現在株価の基準に揃える場合、effectiveDate より前の1株当たり値に oldShares/newShares を掛ける。status=confirmed は配当とEPS/BPSを補正し、epsAdjustedByIssuer=true は発行体がEPS/BPSを既に遡及調整済みなのでこちらでは補正しない。status=provisional は配当だけを補正し、EPS/BPSは触らない。applyDividendAdjustment=true のイベントだけ配当を補正する。",
-  "selectionRule": "action=split、上場コード、newShares/oldSharesが50倍未満、かつ効力発生日がfiscal_dividendsの最終年度末より後。pdd側の自動抽出台帳(stock_actions_extracted.json)に監査合格・配当補正ありで採用済みの同一eventIdがあるものは、EDINET由来の根拠情報を残すため自動生成しない。yield_action_overrides.jsonの明示指定を最後に適用する。",
+  "adjustmentRule": "現在株価の基準に揃える場合、effectiveDate より前の1株当たり値に oldShares/newShares を掛ける。status=confirmed は配当とEPS/BPSを補正し、epsAdjustedByIssuer=true は発行体がEPS/BPSを既に遡及調整済みなのでこちらでは補正しない。status=provisional は配当だけを補正し、EPS/BPSは触らない。applyDividendAdjustment=true のイベントだけ配当を補正する。applyYieldNumerator=false の行は、予想利回りの分子の補正には使わず、1株当たり値の補正には使う。",
+  "selectionRule": "action=split、上場コード、newShares/oldSharesが50倍未満、かつ効力発生日がfiscal_dividendsの最終年度末より後。pdd側の自動抽出台帳(stock_actions_extracted.json)に監査合格・配当補正ありで採用済みの同一eventIdがあるものは、EDINET由来の根拠情報を残すため自動生成しない。yield_action_overrides.jsonの明示指定を最後に適用する。ただし、現在のpdd側台帳に載っている行が、効力発生日が最終年度末以前になったことだけを理由に外れる場合は、削除せずに applyYieldNumerator=false と yieldNumeratorExclusion=effective_date_not_after_fiscal_series_end を付けて残す。",
   "confirmedBy": "edinet-direct側マスターのdpsRestated/epsAdjusted判定。各eventのsource.urlが根拠資料",
   "events": [
     {
@@ -129,7 +129,9 @@
         "type": "issuer_ir"
       },
       "note": "edinet-direct側マスター(3498-2025-09-01-split-1-to-2)から自動生成",
-      "checkedAt": "2026-08-15"
+      "checkedAt": "2026-08-15",
+      "applyYieldNumerator": false,
+      "yieldNumeratorExclusion": "effective_date_not_after_fiscal_series_end"
     },
     {
       "eventId": "4439-2025-09-01-split-1-to-2",
@@ -147,7 +149,9 @@
         "type": "issuer_ir"
       },
       "note": "edinet-direct側マスター(4439-2025-09-01-split-1-to-2)から自動生成",
-      "checkedAt": "2026-08-15"
+      "checkedAt": "2026-08-15",
+      "applyYieldNumerator": false,
+      "yieldNumeratorExclusion": "effective_date_not_after_fiscal_series_end"
     },
     {
       "eventId": "3496-2025-10-01-split-1-to-2",
@@ -274,7 +278,9 @@
         "type": "edinet"
       },
       "note": "edinet-direct側マスター(2164-2025-11-01-split-1-to-2)から自動生成",
-      "checkedAt": "2026-09-04"
+      "checkedAt": "2026-09-04",
+      "applyYieldNumerator": false,
+      "yieldNumeratorExclusion": "effective_date_not_after_fiscal_series_end"
     },
     {
       "eventId": "9237-2025-11-01-split-1-to-2",
@@ -1030,7 +1036,9 @@
         "type": "jpx"
       },
       "note": "edinet-direct側マスター(2164-2026-06-26-split-5-to-9)から自動生成",
-      "checkedAt": "2026-10-05"
+      "checkedAt": "2026-10-05",
+      "applyYieldNumerator": false,
+      "yieldNumeratorExclusion": "effective_date_not_after_fiscal_series_end"
     },
     {
       "eventId": "1663-2026-07-01-split-1-to-2",
@@ -2293,6 +2301,24 @@
       "checkedAt": "2026-10-05"
     },
     {
+      "eventId": "6861-2026-11-21-split-1-to-5",
+      "securityCode": "6861",
+      "name": "株式会社キーエンス",
+      "action": "split",
+      "oldShares": 1,
+      "newShares": 5,
+      "effectiveDate": "2026-11-21",
+      "status": "provisional",
+      "applyDividendAdjustment": true,
+      "epsAdjustedByIssuer": null,
+      "source": {
+        "url": "https://www.keyence.co.jp/pdf/PressRelease_20261029_02.pdf",
+        "type": "issuer_ir"
+      },
+      "note": "edinet-direct側マスター(6861-2026-11-21-split-1-to-5)から自動生成",
+      "checkedAt": "2026-11-29"
+    },
+    {
       "eventId": "4616-2026-12-01-split-1-to-3",
       "securityCode": "4616",
       "name": "川上塗料株式会社",
@@ -2345,6 +2371,42 @@
       },
       "note": "edinet-direct側マスター(6465-2027-01-01-split-1-to-2)から自動生成",
       "checkedAt": "2026-10-05"
+    },
+    {
+      "eventId": "7500-2027-01-01-split-1-to-10",
+      "securityCode": "7500",
+      "name": "西川計測株式会社",
+      "action": "split",
+      "oldShares": 1,
+      "newShares": 10,
+      "effectiveDate": "2027-01-01",
+      "status": "provisional",
+      "applyDividendAdjustment": true,
+      "epsAdjustedByIssuer": null,
+      "source": {
+        "url": "https://www.nskw.co.jp/uploads/2026/10/release20261026b.pdf",
+        "type": "issuer_ir"
+      },
+      "note": "edinet-direct側マスター(7500-2027-01-01-split-1-to-10)から自動生成",
+      "checkedAt": "2026-12-09"
+    },
+    {
+      "eventId": "9731-2027-01-01-split-1-to-2",
+      "securityCode": "9731",
+      "name": "株式会社白洋舍",
+      "action": "split",
+      "oldShares": 1,
+      "newShares": 2,
+      "effectiveDate": "2027-01-01",
+      "status": "provisional",
+      "applyDividendAdjustment": true,
+      "epsAdjustedByIssuer": null,
+      "source": {
+        "url": "https://www2.jpx.co.jp/disc/97310/140120261125585738.pdf",
+        "type": "tdnet"
+      },
+      "note": "edinet-direct側マスター(9731-2027-01-01-split-1-to-2)から自動生成",
+      "checkedAt": "2026-12-09"
     }
   ]
 }

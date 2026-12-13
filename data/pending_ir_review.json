@@ -2503,6 +2503,38 @@
       },
       "detectedAt": "2026-12-11",
       "status": "pending"
+    },
+    {
+      "code": "4413",
+      "name": "ボードルア",
+      "trigger": "api_overflow",
+      "detail": {
+        "eventId": "50b3087bb942940b602a3e880a32736fcbcb1b3e89e53a9d475ba8a3edb3cd8c",
+        "eventType": "reverse_split",
+        "eventDate": "2026-12-11",
+        "attempts": 2,
+        "reason": "dropped_from_queue",
+        "irUrl": null,
+        "irUrlSource": "not_found"
+      },
+      "detectedAt": "2026-12-13",
+      "status": "pending"
+    },
+    {
+      "code": "7475",
+      "name": "アルビス",
+      "trigger": "api_overflow",
+      "detail": {
+        "eventId": "af014dc44d65b42a9017ce76bbe84997477b1b75c0c3c9da6ac070d75c6f553d",
+        "eventType": "reverse_split",
+        "eventDate": "2026-12-11",
+        "attempts": 2,
+        "reason": "dropped_from_queue",
+        "irUrl": "https://www.albis.co.jp/ir/",
+        "irUrlSource": "ir_sites_candidates"
+      },
+      "detectedAt": "2026-12-13",
+      "status": "pending"
     }
   ]
 }

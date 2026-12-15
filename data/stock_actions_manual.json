@@ -2319,6 +2319,42 @@
       "checkedAt": "2026-11-29"
     },
     {
+      "eventId": "138A-2026-12-01-split-1-to-2",
+      "securityCode": "138A",
+      "name": "光フードサービス株式会社",
+      "action": "split",
+      "oldShares": 1,
+      "newShares": 2,
+      "effectiveDate": "2026-12-01",
+      "status": "provisional",
+      "applyDividendAdjustment": true,
+      "epsAdjustedByIssuer": null,
+      "source": {
+        "url": "https://www2.jpx.co.jp/disc/138A0/140120261009548538.pdf",
+        "type": "tdnet"
+      },
+      "note": "edinet-direct側マスター(138A-2026-12-01-split-1-to-2)から自動生成",
+      "checkedAt": "2026-12-14"
+    },
+    {
+      "eventId": "3374-2026-12-01-split-1-to-2",
+      "securityCode": "3374",
+      "name": "内外テック株式会社",
+      "action": "split",
+      "oldShares": 1,
+      "newShares": 2,
+      "effectiveDate": "2026-12-01",
+      "status": "provisional",
+      "applyDividendAdjustment": true,
+      "epsAdjustedByIssuer": null,
+      "source": {
+        "url": "https://www2.jpx.co.jp/disc/33740/140120261013549767.pdf",
+        "type": "tdnet"
+      },
+      "note": "edinet-direct側マスター(3374-2026-12-01-split-1-to-2)から自動生成",
+      "checkedAt": "2026-12-14"
+    },
+    {
       "eventId": "4616-2026-12-01-split-1-to-3",
       "securityCode": "4616",
       "name": "川上塗料株式会社",
@@ -2335,6 +2371,60 @@
       },
       "note": "edinet-direct側マスター(4616-2026-12-01-split-1-to-3)から自動生成",
       "checkedAt": "2026-10-05"
+    },
+    {
+      "eventId": "6474-2026-12-01-split-1-to-5",
+      "securityCode": "6474",
+      "name": "株式会社不二越",
+      "action": "split",
+      "oldShares": 1,
+      "newShares": 5,
+      "effectiveDate": "2026-12-01",
+      "status": "provisional",
+      "applyDividendAdjustment": true,
+      "epsAdjustedByIssuer": null,
+      "source": {
+        "url": "https://www2.jpx.co.jp/disc/64740/140120261002545544.pdf",
+        "type": "tdnet"
+      },
+      "note": "edinet-direct側マスター(6474-2026-12-01-split-1-to-5)から自動生成",
+      "checkedAt": "2026-12-14"
+    },
+    {
+      "eventId": "7921-2026-12-01-split-1-to-3",
+      "securityCode": "7921",
+      "name": "株式会社TAKARA & COMPANY",
+      "action": "split",
+      "oldShares": 1,
+      "newShares": 3,
+      "effectiveDate": "2026-12-01",
+      "status": "provisional",
+      "applyDividendAdjustment": true,
+      "epsAdjustedByIssuer": null,
+      "source": {
+        "url": "https://www2.jpx.co.jp/disc/79210/140120261027556867.pdf",
+        "type": "tdnet"
+      },
+      "note": "edinet-direct側マスター(7921-2026-12-01-split-1-to-3)から自動生成",
+      "checkedAt": "2026-12-14"
+    },
+    {
+      "eventId": "5078-2026-12-14-split-1-to-2",
+      "securityCode": "5078",
+      "name": "株式会社セレコーポレーション",
+      "action": "split",
+      "oldShares": 1,
+      "newShares": 2,
+      "effectiveDate": "2026-12-14",
+      "status": "provisional",
+      "applyDividendAdjustment": true,
+      "epsAdjustedByIssuer": null,
+      "source": {
+        "url": "https://www2.jpx.co.jp/disc/50780/140120261118582713.pdf",
+        "type": "tdnet"
+      },
+      "note": "edinet-direct側マスター(5078-2026-12-14-split-1-to-2)から自動生成",
+      "checkedAt": "2026-12-14"
     },
     {
       "eventId": "2207-2027-01-01-split-1-to-2",

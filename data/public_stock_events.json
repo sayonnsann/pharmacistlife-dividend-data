@@ -47,6 +47,15 @@
    "sourceDocId": "S100DG58"
   },
   {
+   "code": "138A",
+   "effectiveDate": "2026-12-01",
+   "kind": "split",
+   "newShares": 2.0,
+   "oldShares": 1.0,
+   "recordDate": null,
+   "sourceDocId": null
+  },
+  {
    "code": "1407",
    "effectiveDate": "2013-09-01",
    "kind": "split",
@@ -8766,6 +8775,15 @@
    "oldShares": 2.0,
    "recordDate": null,
    "sourceDocId": "S100ANXF"
+  },
+  {
+   "code": "3374",
+   "effectiveDate": "2026-12-01",
+   "kind": "split",
+   "newShares": 2.0,
+   "oldShares": 1.0,
+   "recordDate": null,
+   "sourceDocId": null
   },
   {
    "code": "3375",
@@ -18938,6 +18956,15 @@
    "sourceDocId": "S100WOEA"
   },
   {
+   "code": "5078",
+   "effectiveDate": "2026-12-14",
+   "kind": "split",
+   "newShares": 2.0,
+   "oldShares": 1.0,
+   "recordDate": null,
+   "sourceDocId": null
+  },
+  {
    "code": "5101",
    "effectiveDate": "2015-07-01",
    "kind": "consolidation",
@@ -22950,6 +22977,15 @@
    "oldShares": 10.0,
    "recordDate": null,
    "sourceDocId": "S100CFCC"
+  },
+  {
+   "code": "6474",
+   "effectiveDate": "2026-12-01",
+   "kind": "split",
+   "newShares": 5.0,
+   "oldShares": 1.0,
+   "recordDate": null,
+   "sourceDocId": null
   },
   {
    "code": "6482",
@@ -28978,6 +29014,15 @@
    "kind": "split",
    "newShares": 11.0,
    "oldShares": 10.0,
+   "recordDate": null,
+   "sourceDocId": null
+  },
+  {
+   "code": "7921",
+   "effectiveDate": "2026-12-01",
+   "kind": "split",
+   "newShares": 3.0,
+   "oldShares": 1.0,
    "recordDate": null,
    "sourceDocId": null
   },
@@ -35148,5 +35193,5 @@
   }
  ],
  "schemaVersion": 1,
- "sourceSha256": "a9970a924a3a96ba8de6bbbef2bfc9a2119b21044033f413ffb55dd70ad49e2b"
+ "sourceSha256": "c7ff6910d564d387b1d7136029e0d652b90c06853fd038eade9b6d584b9e33c8"
 }

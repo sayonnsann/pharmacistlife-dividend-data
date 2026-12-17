@@ -224,7 +224,9 @@
         "type": "edinet"
       },
       "note": "edinet-direct側マスター(7505-2025-10-01-split-1-to-2)から自動生成",
-      "checkedAt": "2026-09-04"
+      "checkedAt": "2026-09-04",
+      "applyYieldNumerator": false,
+      "yieldNumeratorExclusion": "effective_date_not_after_fiscal_series_end"
     },
     {
       "eventId": "9823-2025-10-01-split-1-to-5",

@@ -2062,6 +2062,28 @@ def _ledger_day(value: Any) -> date | None:
         return None
 
 
+def _forecast_period(
+    record: Any, fiscal_month: int | None,
+) -> tuple[int, int, date, date] | None:
+    """予想の期の (年, 月, 前期末, 期末) を返す。読み取れなければNone。"""
+    if not isinstance(record, dict):
+        return None
+    period = record.get("forecastPeriod")
+    if isinstance(period, str) and period.strip():
+        match = re.search(r"(\d{4})年(\d{1,2})月期", period)
+        if match is None:
+            return None
+        year, month = map(int, match.groups())
+    else:
+        year, month = record.get("forecastFiscalYear"), fiscal_month
+    if (type(year) is not int or not 2 <= year <= 9999
+            or type(month) is not int or not 1 <= month <= 12):
+        return None
+    period_end = date(year, month, monthrange(year, month)[1])
+    previous_end = date(year - 1, month, monthrange(year - 1, month)[1])
+    return year, month, previous_end, period_end
+
+
 def detect_mixed_forecast_basis(
     record: Any, events: list[dict[str, Any]], *, today: date,
     fiscal_month: int | None = None,
@@ -2095,19 +2117,10 @@ def detect_mixed_forecast_basis(
     result["_mixedBasisResolution"] = resolved
     held = (result, "空欄")
 
-    period = record.get("forecastPeriod")
-    if isinstance(period, str) and period.strip():
-        match = re.search(r"(\d{4})年(\d{1,2})月期", period)
-        if match is None:
-            return held
-        year, month = map(int, match.groups())
-    else:
-        year, month = record.get("forecastFiscalYear"), fiscal_month
-    if (type(year) is not int or not 2 <= year <= 9999
-            or type(month) is not int or not 1 <= month <= 12):
+    bounds = _forecast_period(record, fiscal_month)
+    if bounds is None:
         return held
-    period_end = date(year, month, monthrange(year, month)[1])
-    previous_end = date(year - 1, month, monthrange(year - 1, month)[1])
+    year, month, previous_end, period_end = bounds
     interim_month = (month - 7) % 12 + 1
     interim_year = year if month > 6 else year - 1
     interim_date = date(interim_year, interim_month,
@@ -2148,6 +2161,58 @@ def detect_mixed_forecast_basis(
                     interim=round(composed_interim, 4), final=final,
                     effectiveDate=effective.isoformat())
     return result, "自動で直した"
+
+
+MISSING_FINAL_OVER_ANNUAL = "空欄の条件に該当(中間>年間)"
+MISSING_FINAL_LOW_ANNUAL = "一覧のみ(年間が前年の75%以下)"
+MISSING_FINAL_OTHER = "一覧のみ(その他)"
+# 期末分だけの額が年間の欄に入ると、分割の比率に関係なく、分割後にそろえた
+# 前年実績の約半分になる。増減配の幅を見込み、0.75倍以下を拾う。
+MISSING_FINAL_PREVIOUS_RATIO = 0.75
+
+
+def classify_missing_final_forecast(
+    record: Any, events: list[dict[str, Any]],
+    ledger_events: Sequence[dict[str, Any]], *,
+    today: date, fiscal_month: int | None, previous_annual: Any,
+) -> tuple[str, bool] | None:
+    """株数が変わる期の、期末欄が空の予想の (集計区分, 効力日前か) を返す。
+
+    共通条件を満たさなければNone。効力日前は、期の途中のイベントに
+    today より後のものが1件でもあること。
+    実行ログの集計専用。表示値・利回り・保留の判定には使わない。
+    """
+    if (not isinstance(record, dict)
+            or record.get("forecastSource") == "manual_override"
+            or record.get("forecastSplitFactor") is not None
+            or record.get("forecastSplitEffectiveDate") is not None):
+        return None
+    interim = bounded(record.get("forecastInterimDividend"), 0, 1_000_000)
+    final = bounded(record.get("forecastFinalDividend"), 0, 1_000_000)
+    annual = bounded(record.get("forecastDividend"), 0, 1_000_000)
+    if annual is None or annual <= 0 or final is not None:
+        return None
+    bounds = _forecast_period(record, fiscal_month)
+    if bounds is None:
+        return None
+    _, _, previous_end, period_end = bounds
+    days = [
+        day for event in (*events, *ledger_events)
+        if (day := _ledger_day(event.get("effectiveDate"))) is not None
+        and previous_end < day <= period_end
+    ]
+    if not days:
+        return None
+    before_effective = any(today < day for day in days)
+    tolerance = max(0.01, abs(float(annual)) * 0.005)
+    if interim is not None and interim > 0 and interim > annual + tolerance:
+        return MISSING_FINAL_OVER_ANNUAL, before_effective
+    # 効力日前は、前年の実績がまだ分割前の基準のことがある（区分は変えない）。
+    previous = finite_number(previous_annual)
+    if (previous is not None and previous > 0
+            and annual <= previous * MISSING_FINAL_PREVIOUS_RATIO):
+        return MISSING_FINAL_LOW_ANNUAL, before_effective
+    return MISSING_FINAL_OTHER, before_effective
 
 
 def forecast_on_price_basis(record: Any, *, today: date) -> dict[str, Any]:
@@ -2616,6 +2681,11 @@ def create_database(
         "自動で直した": [], "空欄": [], "一覧のみ(中間=期末=年間)": [],
         MIXED_BASIS_NO_SHARE_EVENT: [],
     }
+    # 区分ごとの (コード, 効力日前か)
+    missing_final_codes: dict[str, list[tuple[str, bool]]] = {
+        MISSING_FINAL_OVER_ANNUAL: [], MISSING_FINAL_LOW_ANNUAL: [],
+        MISSING_FINAL_OTHER: [],
+    }
     # Validate the input before projection/calculation can discard corrupt cells.
     validate_financial_records(financials)
     financial_by_code, skipped_financials = index_by_code(
@@ -2750,13 +2820,14 @@ def create_database(
                 forecast_record = apply_forecast_override(
                     code, forecasts.get(code), forecast_overrides or {}
                 )
+                # 効力日前の台帳の行も見る（7500 のように公開イベントより先に入る分割）
+                ledger_events = (share_event_ledger_by_code
+                                 if share_event_ledger_by_code is not None
+                                 else stock_actions_by_code).get(code, [])
                 forecast_record, mixed_category = detect_mixed_forecast_basis(
                     forecast_record, public_events.get(code, []), today=today,
                     fiscal_month=fiscal_record.get("fiscalMonth") if fiscal_record else None,
-                    # 効力日前の台帳の行も見る（7500 のように公開イベントより先に入る分割）
-                    ledger_events=(share_event_ledger_by_code
-                                   if share_event_ledger_by_code is not None
-                                   else stock_actions_by_code).get(code, []),
+                    ledger_events=ledger_events,
                 )
                 if mixed_category is not None:
                     mixed_basis_codes[mixed_category].append(code)
@@ -2997,6 +3068,19 @@ def create_database(
                     )
                     payload["streakUnreliable"] = None
                     payload["dividendSeries"] = period_metadata({}, series)
+
+                # 期末欄が空の予想は集計に出すだけで、値は変えない。
+                forecast_month = fiscal_record.get("fiscalMonth") if fiscal_record else None
+                forecast_bounds = _forecast_period(forecast_record, forecast_month)
+                missing_final = classify_missing_final_forecast(
+                    forecast_record, public_events.get(code, []), ledger_events,
+                    today=today, fiscal_month=forecast_month,
+                    previous_annual=((payload.get("annual") or {}).get(str(forecast_bounds[0] - 1))
+                                     if forecast_bounds else None),
+                )
+                if missing_final is not None:
+                    category, before_effective = missing_final
+                    missing_final_codes[category].append((code, before_effective))
 
                 # 利回りは完成したグラフのannualを直接読む。予想・短信の
                 # annualPending/annualPartialを足す前に選び、二重補正を防ぐ。
@@ -3323,6 +3407,17 @@ def create_database(
         + " 中間の基準日は推定 / "
         + " / ".join(f"{category}: {','.join(sorted(codes)) or 'なし'}"
                      for category, codes in mixed_basis_codes.items())
+    )
+    yield_safety.summary(
+        "予想の期末欄なし: "
+        + " ".join(f"{category}={len(found)}社(うち効力日前{sum(b for _, b in found)}社)"
+                   for category, found in missing_final_codes.items())
+        + " / "
+        + " / ".join(
+            f"{category}: "
+            + (",".join(code + ("(効力日前)" if before else "")
+                        for code, before in sorted(found)) or "なし")
+            for category, found in missing_final_codes.items())
     )
     yield_safety.summary(
         "利回りの分子: 印(applyYieldNumerator=false)より override を優先="

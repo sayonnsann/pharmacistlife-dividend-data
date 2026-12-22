@@ -2163,23 +2163,31 @@ def detect_mixed_forecast_basis(
     return result, "自動で直した"
 
 
-MISSING_FINAL_OVER_ANNUAL = "空欄の条件に該当(中間>年間)"
-MISSING_FINAL_LOW_ANNUAL = "一覧のみ(年間が前年の75%以下)"
-MISSING_FINAL_OTHER = "一覧のみ(その他)"
+# 次の3区分は期末欄が空の予想、4つ目は期末欄がある予想。
+FORECAST_CHECK_OVER_ANNUAL = "空欄の条件に該当(中間>年間)"
+FORECAST_CHECK_LOW_ANNUAL = "一覧のみ(年間が前年の75%以下)"
+FORECAST_CHECK_OTHER = "一覧のみ(その他)"
+FORECAST_CHECK_LEGS_MISMATCH = "一覧のみ(期末あり・中間+期末が年間と不一致)"
+# 区分ではなく、件数だけを出す。
+FORECAST_CHECK_PERIOD_UNREADABLE = "期が読めず対象外"
 # 期末分だけの額が年間の欄に入ると、分割の比率に関係なく、分割後にそろえた
 # 前年実績の約半分になる。増減配の幅を見込み、0.75倍以下を拾う。
-MISSING_FINAL_PREVIOUS_RATIO = 0.75
+FORECAST_CHECK_PREVIOUS_RATIO = 0.75
 
 
-def classify_missing_final_forecast(
+def classify_forecast_check(
     record: Any, events: list[dict[str, Any]],
     ledger_events: Sequence[dict[str, Any]], *,
     today: date, fiscal_month: int | None, previous_annual: Any,
+    mixed_category: str | None,
 ) -> tuple[str, bool] | None:
-    """株数が変わる期の、期末欄が空の予想の (集計区分, 効力日前か) を返す。
+    """株数が変わる期の予想の年間を確認する (集計区分, 効力日前か) を返す。
 
-    共通条件を満たさなければNone。効力日前は、期の途中のイベントに
-    today より後のものが1件でもあること。
+    対象は、期末欄が空か、中間＋期末が年間と合わず
+    detect_mixed_forecast_basis の区分（mixed_category）も付かない予想。
+    期が読めなければ、イベントの有無を問わず
+    (FORECAST_CHECK_PERIOD_UNREADABLE, False)。対象外はNone。
+    効力日前は、期の途中のイベントに today より後のものが1件でもあること。
     実行ログの集計専用。表示値・利回り・保留の判定には使わない。
     """
     if (not isinstance(record, dict)
@@ -2190,11 +2198,15 @@ def classify_missing_final_forecast(
     interim = bounded(record.get("forecastInterimDividend"), 0, 1_000_000)
     final = bounded(record.get("forecastFinalDividend"), 0, 1_000_000)
     annual = bounded(record.get("forecastDividend"), 0, 1_000_000)
-    if annual is None or annual <= 0 or final is not None:
+    if annual is None or annual <= 0:
+        return None
+    if final is not None and (
+            mixed_category is not None
+            or legs_match_annual(0 if interim is None else interim, final, annual)):
         return None
     bounds = _forecast_period(record, fiscal_month)
     if bounds is None:
-        return None
+        return FORECAST_CHECK_PERIOD_UNREADABLE, False
     _, _, previous_end, period_end = bounds
     days = [
         day for event in (*events, *ledger_events)
@@ -2204,15 +2216,17 @@ def classify_missing_final_forecast(
     if not days:
         return None
     before_effective = any(today < day for day in days)
+    if final is not None:
+        return FORECAST_CHECK_LEGS_MISMATCH, before_effective
     tolerance = max(0.01, abs(float(annual)) * 0.005)
     if interim is not None and interim > 0 and interim > annual + tolerance:
-        return MISSING_FINAL_OVER_ANNUAL, before_effective
+        return FORECAST_CHECK_OVER_ANNUAL, before_effective
     # 効力日前は、前年の実績がまだ分割前の基準のことがある（区分は変えない）。
     previous = finite_number(previous_annual)
     if (previous is not None and previous > 0
-            and annual <= previous * MISSING_FINAL_PREVIOUS_RATIO):
-        return MISSING_FINAL_LOW_ANNUAL, before_effective
-    return MISSING_FINAL_OTHER, before_effective
+            and annual <= previous * FORECAST_CHECK_PREVIOUS_RATIO):
+        return FORECAST_CHECK_LOW_ANNUAL, before_effective
+    return FORECAST_CHECK_OTHER, before_effective
 
 
 def forecast_on_price_basis(record: Any, *, today: date) -> dict[str, Any]:
@@ -2682,10 +2696,11 @@ def create_database(
         MIXED_BASIS_NO_SHARE_EVENT: [],
     }
     # 区分ごとの (コード, 効力日前か)
-    missing_final_codes: dict[str, list[tuple[str, bool]]] = {
-        MISSING_FINAL_OVER_ANNUAL: [], MISSING_FINAL_LOW_ANNUAL: [],
-        MISSING_FINAL_OTHER: [],
+    forecast_check_codes: dict[str, list[tuple[str, bool]]] = {
+        FORECAST_CHECK_OVER_ANNUAL: [], FORECAST_CHECK_LOW_ANNUAL: [],
+        FORECAST_CHECK_OTHER: [], FORECAST_CHECK_LEGS_MISMATCH: [],
     }
+    forecast_check_unreadable = 0
     # Validate the input before projection/calculation can discard corrupt cells.
     validate_financial_records(financials)
     financial_by_code, skipped_financials = index_by_code(
@@ -3069,18 +3084,22 @@ def create_database(
                     payload["streakUnreliable"] = None
                     payload["dividendSeries"] = period_metadata({}, series)
 
-                # 期末欄が空の予想は集計に出すだけで、値は変えない。
+                # 予想の年間の確認は集計に出すだけで、値は変えない。
                 forecast_month = fiscal_record.get("fiscalMonth") if fiscal_record else None
                 forecast_bounds = _forecast_period(forecast_record, forecast_month)
-                missing_final = classify_missing_final_forecast(
+                forecast_check = classify_forecast_check(
                     forecast_record, public_events.get(code, []), ledger_events,
                     today=today, fiscal_month=forecast_month,
                     previous_annual=((payload.get("annual") or {}).get(str(forecast_bounds[0] - 1))
                                      if forecast_bounds else None),
+                    mixed_category=mixed_category,
                 )
-                if missing_final is not None:
-                    category, before_effective = missing_final
-                    missing_final_codes[category].append((code, before_effective))
+                if forecast_check is not None:
+                    category, before_effective = forecast_check
+                    if category == FORECAST_CHECK_PERIOD_UNREADABLE:
+                        forecast_check_unreadable += 1
+                    else:
+                        forecast_check_codes[category].append((code, before_effective))
 
                 # 利回りは完成したグラフのannualを直接読む。予想・短信の
                 # annualPending/annualPartialを足す前に選び、二重補正を防ぐ。
@@ -3409,15 +3428,16 @@ def create_database(
                      for category, codes in mixed_basis_codes.items())
     )
     yield_safety.summary(
-        "予想の期末欄なし: "
+        "予想の年間の確認一覧: "
         + " ".join(f"{category}={len(found)}社(うち効力日前{sum(b for _, b in found)}社)"
-                   for category, found in missing_final_codes.items())
+                   for category, found in forecast_check_codes.items())
         + " / "
         + " / ".join(
             f"{category}: "
             + (",".join(code + ("(効力日前)" if before else "")
                         for code, before in sorted(found)) or "なし")
-            for category, found in missing_final_codes.items())
+            for category, found in forecast_check_codes.items())
+        + f" / {FORECAST_CHECK_PERIOD_UNREADABLE}={forecast_check_unreadable}社"
     )
     yield_safety.summary(
         "利回りの分子: 印(applyYieldNumerator=false)より override を優先="

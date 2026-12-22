@@ -376,10 +376,17 @@ def test_main_passes_ledger_including_future_rows(monkeypatch):
     assert captured["share_event_ledger_by_code"] == {"1234": [{"as_of": date(9999, 12, 31)}]}
 
 
-# --- 期末の欄が空で、基準混在が疑われる予想の集計（表示値は変えない） ---
-OVER = store.MISSING_FINAL_OVER_ANNUAL
-LOW = store.MISSING_FINAL_LOW_ANNUAL
-OTHER = store.MISSING_FINAL_OTHER
+# --- 基準混在が疑われる予想の年間の確認一覧（表示値は変えない） ---
+OVER = store.FORECAST_CHECK_OVER_ANNUAL
+LOW = store.FORECAST_CHECK_LOW_ANNUAL
+OTHER = store.FORECAST_CHECK_OTHER
+MISMATCH = store.FORECAST_CHECK_LEGS_MISMATCH
+UNREADABLE = store.FORECAST_CHECK_PERIOD_UNREADABLE
+CHECKS = (OVER, LOW, OTHER, MISMATCH)
+# 7649 の形: 中間は分割前、期末は分割を考慮しない額、年間は分割後の期末分だけ。
+SUGI_SHAPE = dict(forecastDividend=10, forecastInterimDividend=15,
+                  forecastFinalDividend=20, forecastPeriod="2027年2月期(予)",
+                  forecastFiscalYear=2027, lastFetchedAt="2026-10-08")
 # 4452 の形: 中間は分割前、年間は実は期末分だけ（分割後）。正しい年間は78。
 KAO_SHAPE = dict(forecastDividend=39, forecastInterimDividend=78,
                  forecastFinalDividend=None, forecastPeriod="2026年12月期(予)",
@@ -387,12 +394,13 @@ KAO_SHAPE = dict(forecastDividend=39, forecastInterimDividend=78,
 
 
 def classify(changes=None, *, events=None, ledger=(), previous=77, fiscal_month=12,
-             today=TODAY):
+             today=TODAY, mixed=None):
     record = dict(KAO_SHAPE, **(changes or {}))
     original = copy.deepcopy(record)
-    result = store.classify_missing_final_forecast(
+    result = store.classify_forecast_check(
         record, [split("2026-07-01")] if events is None else events, ledger,
-        today=today, fiscal_month=fiscal_month, previous_annual=previous)
+        today=today, fiscal_month=fiscal_month, previous_annual=previous,
+        mixed_category=mixed)
     assert record == original
     return result
 
@@ -402,9 +410,9 @@ def category_of(*args, **kwargs):
     return None if result is None else result[0]
 
 
-def missing_final_line(output):
+def check_line(output):
     return next(line for line in output.splitlines()
-                if line.startswith("予想の期末欄なし:"))
+                if line.startswith("予想の年間の確認一覧:"))
 
 
 @pytest.mark.parametrize("changes,previous,category", [
@@ -426,13 +434,13 @@ def missing_final_line(output):
     ({"forecastDividend": 0}, 77, None),
     ({"forecastDividend": "39"}, 77, None),
     ({"forecastDividend": True}, 77, None),
-    ({"forecastFinalDividend": 39}, 77, None),
-    ({"forecastFinalDividend": 0}, 77, None),
+    ({"forecastFinalDividend": 39}, 77, MISMATCH),
+    ({"forecastFinalDividend": 0}, 77, MISMATCH),
     ({"forecastSource": "manual_override"}, 77, None),
     ({"forecastSplitFactor": 2}, 77, None),
     ({"forecastSplitEffectiveDate": "2026-07-01"}, 77, None),
 ])
-def test_missing_final_conditions(changes, previous, category):
+def test_forecast_check_conditions(changes, previous, category):
     assert category_of(changes, previous=previous) == category
 
 
@@ -442,13 +450,13 @@ def test_missing_final_conditions(changes, previous, category):
     (1, 1.01, OTHER),        # 中間＝年間＋許容幅（0.01円）ちょうど
     (1, 1.02, OVER),
 ])
-def test_missing_final_interim_boundary(annual, interim, category):
+def test_forecast_check_interim_boundary(annual, interim, category):
     changes = {"forecastDividend": annual, "forecastInterimDividend": interim}
     assert category_of(changes, previous=None) == category
 
 
 @pytest.mark.parametrize("annual,category", [(75, LOW), (75.01, OTHER), (74.99, LOW)])
-def test_missing_final_previous_ratio_boundary(annual, category):
+def test_forecast_check_previous_ratio_boundary(annual, category):
     changes = {"forecastDividend": annual, "forecastInterimDividend": None}
     assert category_of(changes, previous=100) == category
 
@@ -457,7 +465,7 @@ def test_missing_final_previous_ratio_boundary(annual, category):
     ("2025-12-31", None), ("2026-01-01", OVER),
     ("2026-12-31", OVER), ("2027-01-01", None),
 ])
-def test_missing_final_event_period(day, category):
+def test_forecast_check_event_period(day, category):
     assert category_of(events=[split(day)]) == category
     assert category_of(events=[], ledger=[ledger_row(day)]) == category
 
@@ -466,12 +474,12 @@ def test_missing_final_event_period(day, category):
     ("2026-10-31", False), ("2026-11-01", False),   # 効力日当日は来た扱い
     ("2026-11-02", True), ("2026-12-31", True),
 ])
-def test_missing_final_before_effective_boundary(day, before):
+def test_forecast_check_before_effective_boundary(day, before):
     assert classify(events=[split(day)]) == (OVER, before)
     assert classify(events=[], ledger=[ledger_row(day)]) == (OVER, before)
 
 
-def test_missing_final_one_of_two_events_before_effective():
+def test_forecast_check_one_of_two_events_before_effective():
     past, future = "2026-07-01", "2026-12-01"
     assert classify(events=[split(past), split(future)]) == (OVER, True)
     assert classify(events=[split(past)], ledger=[ledger_row(future)]) == (OVER, True)
@@ -479,22 +487,24 @@ def test_missing_final_one_of_two_events_before_effective():
     assert classify(events=[split(past), split("2027-01-01")]) == (OVER, False)
 
 
-def test_missing_final_needs_share_event_and_readable_period():
+def test_forecast_check_needs_share_event_and_readable_period():
     assert classify(events=[]) is None
     assert classify(events=[], ledger=[{"effectiveDate": None}]) is None
-    assert classify({"forecastPeriod": "FY2026"}) is None
+    assert classify({"forecastPeriod": "FY2026"}) == (UNREADABLE, False)
     assert category_of({"forecastPeriod": None}) == OVER
-    assert classify({"forecastPeriod": None}, fiscal_month=None) is None
+    assert classify({"forecastPeriod": None}, fiscal_month=None) == (UNREADABLE, False)
     for record in (None, "text", []):
-        assert store.classify_missing_final_forecast(
+        assert store.classify_forecast_check(
             record, [split()], [], today=TODAY, fiscal_month=3,
-            previous_annual=100) is None
+            previous_annual=100, mixed_category=None) is None
 
 
-def test_missing_final_summary_lists_only_counts_and_codes(tmp_path, monkeypatch):
+def test_forecast_check_summary_lists_only_counts_and_codes(tmp_path, monkeypatch):
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     other = dict(KAO_SHAPE, forecastInterimDividend=None, forecastDividend=70)
+    mismatch = dict(KAO_SHAPE, forecastFinalDividend=50)
+    unreadable = dict(KAO_SHAPE, forecastPeriod="FY2026")
     records = {
         "7500": dict(KAO_SHAPE),          # 効力日前
         "1234": dict(KAO_SHAPE),
@@ -502,17 +512,24 @@ def test_missing_final_summary_lists_only_counts_and_codes(tmp_path, monkeypatch
         "6666": dict(other),
         "8888": dict(KAO_SHAPE),          # 期の途中にイベントなし
         "5555": None,
+        "4444": dict(mismatch),
+        "3333": dict(mismatch),           # 効力日前
+        "2222": dict(unreadable),
     }
-    events = [split("2026-07-01", code=code) for code in ("1234", "9999", "6666", "5555")]
-    events.append(split("2026-12-01", code="7500"))
+    events = [split("2026-07-01", code=code)
+              for code in ("1234", "9999", "6666", "5555", "4444")]
+    events += [split("2026-12-01", code=code) for code in ("7500", "3333")]
     _, output = build(tmp_path, records, events, fiscal_month=12, series={2025: 77})
-    expected = ("予想の期末欄なし: 空欄の条件に該当(中間>年間)=2社(うち効力日前1社) "
+    expected = ("予想の年間の確認一覧: 空欄の条件に該当(中間>年間)=2社(うち効力日前1社) "
                 "一覧のみ(年間が前年の75%以下)=1社(うち効力日前0社) "
-                "一覧のみ(その他)=1社(うち効力日前0社) / "
+                "一覧のみ(その他)=1社(うち効力日前0社) "
+                "一覧のみ(期末あり・中間+期末が年間と不一致)=2社(うち効力日前1社) / "
                 "空欄の条件に該当(中間>年間): 1234,7500(効力日前) / "
                 "一覧のみ(年間が前年の75%以下): 9999 / "
-                "一覧のみ(その他): 6666")
-    assert missing_final_line(output) == expected
+                "一覧のみ(その他): 6666 / "
+                "一覧のみ(期末あり・中間+期末が年間と不一致): 3333(効力日前),4444 / "
+                "期が読めず対象外=1社")
+    assert check_line(output) == expected
     assert expected in summary.read_text()
 
 
@@ -521,42 +538,131 @@ def test_missing_final_summary_lists_only_counts_and_codes(tmp_path, monkeypatch
     ({2024: 77}, 0, 1),              # 1年前が無ければその他
     ({2024: 77, 2025: 40}, 0, 1),    # 2年前の額は見ない
 ])
-def test_missing_final_uses_previous_fiscal_year(tmp_path, series, low, other):
+def test_forecast_check_uses_previous_fiscal_year(tmp_path, series, low, other):
     records = {"1234": dict(KAO_SHAPE, forecastInterimDividend=None)}
     _, output = build(tmp_path, records, [split("2026-07-01")],
                       fiscal_month=12, series=series)
-    line = missing_final_line(output)
+    line = check_line(output)
     assert f"{LOW}={low}社" in line
     assert f"{OTHER}={other}社" in line
 
 
-def test_missing_final_counts_ledger_only_event(tmp_path):
+def test_forecast_check_counts_ledger_only_event(tmp_path):
     row = ledger_row("2026-07-01")
     _, output = build(tmp_path, {"1234": dict(KAO_SHAPE)}, events=[],
                       share_ledger={"1234": [row]}, fiscal_month=12)
-    assert f"{OVER}=1社" in missing_final_line(output)
+    assert f"{OVER}=1社" in check_line(output)
 
 
-def test_missing_final_summary_when_nothing_matches(tmp_path):
+def test_forecast_check_summary_when_nothing_matches(tmp_path):
     _, output = build(tmp_path)
-    assert missing_final_line(output) == (
-        "予想の期末欄なし: "
-        + " ".join(f"{name}=0社(うち効力日前0社)" for name in (OVER, LOW, OTHER))
-        + " / " + " / ".join(f"{name}: なし" for name in (OVER, LOW, OTHER)))
+    assert check_line(output) == (
+        "予想の年間の確認一覧: "
+        + " ".join(f"{name}=0社(うち効力日前0社)" for name in CHECKS)
+        + " / " + " / ".join(f"{name}: なし" for name in CHECKS)
+        + " / 期が読めず対象外=0社")
 
 
-def test_missing_final_classification_does_not_change_payloads(tmp_path):
+def test_forecast_check_classification_does_not_change_payloads(tmp_path):
     records = {"1234": dict(KAO_SHAPE),
-               "9999": dict(KAO_SHAPE, forecastInterimDividend=None)}
+               "9999": dict(KAO_SHAPE, forecastInterimDividend=None),
+               "4444": dict(KAO_SHAPE, forecastFinalDividend=50),
+               "2222": dict(KAO_SHAPE, forecastPeriod="FY2026")}
     events = [split("2026-07-01", code=code) for code in records]
     options = dict(fiscal_month=12, series={2025: 77})
     for name in ("with", "without"):
         (tmp_path / name).mkdir()
     listed, output = build(tmp_path / "with", records, events, **options)
-    with patch.object(store, "classify_missing_final_forecast", return_value=None):
+    with patch.object(store, "classify_forecast_check", return_value=None):
         unlisted, _ = build(tmp_path / "without", records, events, **options)
-    line = missing_final_line(output)
+    line = check_line(output)
     assert f"{OVER}=1社" in line
     assert f"{LOW}=1社" in line
+    assert f"{MISMATCH}=1社" in line
+    assert f"{UNREADABLE}=1社" in line
     assert listed == unlisted
     assert listed["1234"]["forecastDividend"] == 39
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_forecast_check_sugi_shape_and_registered_override(tmp_path, override):
+    overrides = store.load_forecast_overrides(ROOT / "data/forecast_overrides.json")
+    payloads, output = build(
+        tmp_path, {"7649": dict(SUGI_SHAPE)}, [split("2026-09-01", code="7649")],
+        fiscal_month=2, overrides={"7649": overrides["7649"]} if override else None)
+    line = check_line(output)
+    p = payloads["7649"]
+    if override:
+        assert p["forecastSource"] == "manual_override"
+        assert f"{MISMATCH}: なし" in line
+        assert "7649" not in line
+    else:
+        assert p["forecastDividend"] == 10
+        assert f"{MISMATCH}: 7649 / " in line
+
+
+@pytest.mark.parametrize("interim,final,annual,listed", [
+    (None, 39, 39, False),      # 中間なしは0として比べる
+    (None, 38, 39, True),
+    (None, 0, 39, True),
+    (39, 0, 39, False),
+    (15, 20, 10, True),
+    (50, 50, 100, False),
+    (50, 50.5, 100, False),     # 許容幅（0.5%）ちょうど
+    (50, 50.51, 100, True),
+    (50, 49.5, 100, False),
+    (50, 49.49, 100, True),
+    (0.5, 0.508, 1, False),     # 0.5%は超えるが0.01円以内
+    (0.5, 0.52, 1, True),
+])
+def test_forecast_check_legs_mismatch(interim, final, annual, listed):
+    changes = {"forecastInterimDividend": interim, "forecastFinalDividend": final,
+               "forecastDividend": annual}
+    assert category_of(changes) == (MISMATCH if listed else None)
+
+
+def test_forecast_check_legs_mismatch_needs_event_and_marks_before_effective():
+    changes = {"forecastFinalDividend": 50}
+    assert classify(changes) == (MISMATCH, False)
+    assert classify(changes, events=[split("2026-12-01")]) == (MISMATCH, True)
+    assert classify(changes, events=[], ledger=[ledger_row("2026-12-01")]) == (MISMATCH, True)
+    assert classify(changes, events=[]) is None
+    assert classify(changes, events=[split("2027-01-01")]) is None
+
+
+@pytest.mark.parametrize("mixed", [
+    "自動で直した", "空欄", "一覧のみ(中間=期末=年間)", store.MIXED_BASIS_NO_SHARE_EVENT,
+])
+def test_forecast_check_skips_mixed_categories(mixed):
+    changes = {"forecastFinalDividend": 50}
+    assert classify(changes, mixed=mixed) is None
+    assert classify(dict(changes, forecastPeriod="FY2026"), mixed=mixed) is None
+
+
+@pytest.mark.parametrize("record,events,label", [
+    (dict(RECORD), [split()], "自動で直した"),
+    (dict(RECORD), [split("2026-07-01")], "空欄"),
+    (dict(RECORD, forecastInterimDividend=30), [split()], "一覧のみ(中間=期末=年間)"),
+    (dict(KOMATSU_SHAPE), [], store.MIXED_BASIS_NO_SHARE_EVENT),
+])
+def test_forecast_check_does_not_list_mixed_companies_twice(tmp_path, record, events, label):
+    _, output = build(tmp_path, {"1234": record}, events)
+    assert f"{label}=1社" in output
+    assert f"{MISMATCH}=0社" in check_line(output)
+
+
+@pytest.mark.parametrize("changes,counted", [
+    ({}, True),                                     # 期末なし
+    ({"forecastFinalDividend": 50}, True),          # 不一致
+    ({"forecastFinalDividend": 39, "forecastInterimDividend": None}, False),
+    ({"forecastDividend": 0}, False),
+    ({"forecastDividend": None}, False),
+    ({"forecastSource": "manual_override"}, False),
+    ({"forecastSplitFactor": 2}, False),
+    ({"forecastSplitEffectiveDate": "2026-07-01"}, False),
+])
+def test_forecast_check_unreadable_period(changes, counted):
+    changes = dict(changes, forecastPeriod="FY2026")
+    expected = (UNREADABLE, False) if counted else None
+    assert classify(changes) == expected
+    assert classify(changes, events=[]) == expected     # イベントの有無で絞らない

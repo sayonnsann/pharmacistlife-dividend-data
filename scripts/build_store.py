@@ -46,6 +46,7 @@ DEFAULT_EXTRACTED_STOCK_ACTIONS = (
 DEFAULT_YIELD_NUMERATOR_OVERRIDES = REPOSITORY_ROOT / "data" / "yield_numerator_overrides.json"
 DEFAULT_FORECASTS = REPOSITORY_ROOT / "forecasts_state.json"
 DEFAULT_FORECAST_OVERRIDES = REPOSITORY_ROOT / "data" / "forecast_overrides.json"
+DEFAULT_FORECAST_REVIEWED = REPOSITORY_ROOT / "data" / "forecast_check_reviewed.json"
 DEFAULT_OUTPUT = REPOSITORY_ROOT / "stocks.sqlite"
 DAILY_PRICE_CSV_URL = (
     "https://cdn.jsdelivr.net/gh/sayonnsann/"
@@ -95,6 +96,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--forecast-overrides", type=Path, default=DEFAULT_FORECAST_OVERRIDES,
         help="一次資料で確認した予想配当の手動上書き台帳",
+    )
+    parser.add_argument(
+        "--forecast-reviewed", type=Path, default=DEFAULT_FORECAST_REVIEWED,
+        help="予想の年間を一次資料で確認した会社の台帳（実行ログの集計専用）",
     )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--yield-guard-report", type=Path,
@@ -168,6 +173,45 @@ def load_forecast_overrides(path: Path) -> dict[str, Any]:
         for key in ("asOf", "reviewedAt"):
             date.fromisoformat(entry[key])
     return overrides
+
+
+def load_forecast_reviewed(path: Path) -> dict[str, Any]:
+    """予想の年間を確認した会社の台帳。集計専用。不正な入力は例外にし、呼び出し側が空として続ける。"""
+    if not path.exists():
+        print(f"予想の年間の確認済み台帳なし: {path}")
+        return {}
+    data = load_json(path, dict)
+    if type(data.get("schemaVersion")) is not int or data["schemaVersion"] != 1:
+        raise ValueError(f"{path}: 未対応のschemaVersionです")
+    reviewed = data.get("reviewed")
+    if not isinstance(reviewed, dict):
+        raise ValueError(f"{path}: reviewedがobjectではありません")
+    for code, entry in reviewed.items():
+        if normalized_code(code) != code or not isinstance(entry, dict):
+            raise ValueError(f"{path}: 不正な確認済みエントリ {code}")
+        year = entry.get("fiscalYear")
+        if type(year) is not int or not 1900 <= year <= 9999:
+            raise ValueError(f"{path}: {code} fiscalYearは整数の年度が必要です")
+        if bounded(entry.get("forecastDividend"), 0, 1_000_000) is None:
+            raise ValueError(f"{path}: {code} forecastDividendは有効な配当額が必要です")
+        for key in ("sourceUrl", "asOf", "reviewedAt"):
+            value = entry.get(key)
+            if not isinstance(value, str) or (key != "sourceUrl" and not value.strip()):
+                raise ValueError(f"{path}: {code} {key}は文字列が必要です")
+        for key in ("asOf", "reviewedAt"):
+            date.fromisoformat(entry[key])
+    return reviewed
+
+
+def forecast_reviewed_or_empty(path: Path) -> dict[str, Any]:
+    """ログの集計だけに使う台帳なので、壊れていても日次の生成は止めない。"""
+    try:
+        return load_forecast_reviewed(path)
+    except (OSError, ValueError, TypeError) as error:
+        yield_safety.summary(
+            "予想の年間の確認済み台帳を読めません（全社を未確認として続行）: "
+            f"{type(error).__name__}", warning=True)
+        return {}
 
 
 def apply_forecast_override(
@@ -2229,6 +2273,76 @@ def classify_forecast_check(
     return FORECAST_CHECK_OTHER, before_effective
 
 
+# 効力日の位置で見る区分。上の4区分と違い、期末欄や足し算の形では絞らない。
+FORECAST_CHECK_LATE_EFFECTIVE = "効力日が中間の基準日より後"
+FORECAST_CHECK_NEAR_RATIO = "前年比が分割の比率に近い(効力日が中間の基準日以前)"
+
+
+def forecast_interim_date(previous_end: date) -> date:
+    """前の期末から6か月後。月末締めは月末、それ以外（20日締めなど）は同じ日。"""
+    year, month = divmod(previous_end.year * 12 + previous_end.month - 1 + 6, 12)
+    month += 1
+    last = monthrange(year, month)[1]
+    if previous_end.day == monthrange(previous_end.year, previous_end.month)[1]:
+        return date(year, month, last)
+    return date(year, month, min(previous_end.day, last))
+
+
+def classify_forecast_effective_check(
+    record: Any, events: list[dict[str, Any]],
+    ledger_events: Sequence[dict[str, Any]], *,
+    fiscal_month: int | None, previous_annual: Any,
+) -> str | None:
+    """株数が変わる期の予想を、効力日の位置で分けた区分を返す。対象外はNone。
+
+    分割前の額のまま、または期末分だけの額が年間の欄に入る会社を拾う。
+    上書き済みや分割係数つきの予想も対象。実行ログの集計専用。
+    """
+    bounds = _forecast_period(record, fiscal_month)
+    if bounds is None:
+        return None
+    _, _, previous_end, period_end = bounds
+    # 同じイベントが公開イベントと台帳の両方にあるので、効力日でまとめる。
+    ratios: dict[date, float | None] = {}
+    for event in (*events, *ledger_events):
+        day = _ledger_day(event.get("effectiveDate"))
+        if day is None or not previous_end < day <= period_end:
+            continue
+        old, new = event.get("oldShares"), event.get("newShares")
+        if ratios.get(day) is None:
+            ratios[day] = (new / old if yield_safety.positive(old)
+                           and yield_safety.positive(new) else None)
+    if not ratios:
+        return None
+    if max(ratios) > forecast_interim_date(previous_end):
+        return FORECAST_CHECK_LATE_EFFECTIVE
+    ratio = math.prod(value for value in ratios.values() if value is not None)
+    annual = bounded(record.get("forecastDividend"), 0, 1_000_000)
+    previous = finite_number(previous_annual)
+    if ratio <= 1 or annual is None or annual <= 0 or previous is None or previous <= 0:
+        return None
+    change = math.log(annual / previous)
+    if abs(change - math.log(ratio)) < abs(change):
+        return FORECAST_CHECK_NEAR_RATIO
+    return None
+
+
+def forecast_check_reviewed(
+    code: str, record: dict[str, Any],
+    overrides: dict[str, Any], reviewed: dict[str, Any],
+) -> bool:
+    """予想の年度と年間の額が、上書き台帳か確認済み台帳の記録と同じならTrue。"""
+    year = record.get("forecastFiscalYear")
+    annual = bounded(record.get("forecastDividend"), 0, 1_000_000)
+    if type(year) is not int or annual is None:
+        return False
+    return any(
+        entry is not None and entry["fiscalYear"] == year
+        and math.isclose(annual, entry["forecastDividend"], rel_tol=0, abs_tol=0.005)
+        for entry in (overrides.get(code), reviewed.get(code))
+    )
+
+
 def forecast_on_price_basis(record: Any, *, today: date) -> dict[str, Any]:
     """予想配当を、株価と同じ株数基準に揃えて返す。
 
@@ -2678,6 +2792,7 @@ def create_database(
     yield_guard_report_path: Path | None = None,
     public_events_path: Path | None = None,
     share_event_ledger_by_code: dict[str, list[dict[str, Any]]] | None = None,
+    forecast_reviewed: dict[str, Any] | None = None,
 ) -> tuple[int, int, int]:
     today = today or datetime.now(JST).date()
     try:
@@ -2701,6 +2816,10 @@ def create_database(
         FORECAST_CHECK_OTHER: [], FORECAST_CHECK_LEGS_MISMATCH: [],
     }
     forecast_check_unreadable = 0
+    # 区分ごとの (未確認のコード, 確認済みのコード)
+    effective_check_codes: dict[str, tuple[list[str], list[str]]] = {
+        FORECAST_CHECK_LATE_EFFECTIVE: ([], []), FORECAST_CHECK_NEAR_RATIO: ([], []),
+    }
     # Validate the input before projection/calculation can discard corrupt cells.
     validate_financial_records(financials)
     financial_by_code, skipped_financials = index_by_code(
@@ -3087,11 +3206,12 @@ def create_database(
                 # 予想の年間の確認は集計に出すだけで、値は変えない。
                 forecast_month = fiscal_record.get("fiscalMonth") if fiscal_record else None
                 forecast_bounds = _forecast_period(forecast_record, forecast_month)
+                previous_annual = ((payload.get("annual") or {}).get(str(forecast_bounds[0] - 1))
+                                   if forecast_bounds else None)
                 forecast_check = classify_forecast_check(
                     forecast_record, public_events.get(code, []), ledger_events,
                     today=today, fiscal_month=forecast_month,
-                    previous_annual=((payload.get("annual") or {}).get(str(forecast_bounds[0] - 1))
-                                     if forecast_bounds else None),
+                    previous_annual=previous_annual,
                     mixed_category=mixed_category,
                 )
                 if forecast_check is not None:
@@ -3100,6 +3220,15 @@ def create_database(
                         forecast_check_unreadable += 1
                     else:
                         forecast_check_codes[category].append((code, before_effective))
+                effective_check = classify_forecast_effective_check(
+                    forecast_record, public_events.get(code, []), ledger_events,
+                    fiscal_month=forecast_month, previous_annual=previous_annual,
+                )
+                if effective_check is not None:
+                    confirmed = forecast_check_reviewed(
+                        code, forecast_record,
+                        forecast_overrides or {}, forecast_reviewed or {})
+                    effective_check_codes[effective_check][confirmed].append(code)
 
                 # 利回りは完成したグラフのannualを直接読む。予想・短信の
                 # annualPending/annualPartialを足す前に選び、二重補正を防ぐ。
@@ -3440,6 +3569,16 @@ def create_database(
         + f" / {FORECAST_CHECK_PERIOD_UNREADABLE}={forecast_check_unreadable}社"
     )
     yield_safety.summary(
+        "予想の年間の確認一覧(効力日): "
+        + " ".join(f"{category}=未確認{len(unconfirmed)}社/確認済み{len(confirmed)}社"
+                   for category, (unconfirmed, confirmed) in effective_check_codes.items())
+        + " / "
+        + " / ".join(
+            f"{category}・{label}: {','.join(sorted(codes[index])) or 'なし'}"
+            for index, label in enumerate(("未確認", "確認済み"))
+            for category, codes in effective_check_codes.items())
+    )
+    yield_safety.summary(
         "利回りの分子: 印(applyYieldNumerator=false)より override を優先="
         f"{len(override_precedence_event_ids)}件 / eventId: "
         + (" ".join(sorted(override_precedence_event_ids)) or "-")
@@ -3472,6 +3611,7 @@ def main() -> None:
     share_event_ledger = load_stock_actions(stock_action_paths, as_of=date(9999, 12, 31))
     forecasts = load_forecasts(args.forecasts)
     forecast_overrides = load_forecast_overrides(args.forecast_overrides)
+    forecast_reviewed = forecast_reviewed_or_empty(args.forecast_reviewed)
     count, matched, frozen = create_database(
         args.output,
         financials,
@@ -3496,6 +3636,7 @@ def main() -> None:
         yield_guard_report_path=args.yield_guard_report,
         public_events_path=REPOSITORY_ROOT / "data/public_stock_events.json",
         share_event_ledger_by_code=share_event_ledger,
+        forecast_reviewed=forecast_reviewed,
     )
     size = args.output.stat().st_size
     print(f"生成完了: {args.output}")

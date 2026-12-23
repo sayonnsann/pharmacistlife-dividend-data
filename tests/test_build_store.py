@@ -186,12 +186,15 @@ class ForecastOverrideTest(unittest.TestCase):
             mock.patch.object(build_store, "load_stock_actions", return_value={}),
             mock.patch.object(build_store, "load_forecasts", return_value={}),
             mock.patch.object(build_store, "load_forecast_overrides", return_value=self.overrides) as loader,
+            mock.patch.object(build_store, "load_forecast_reviewed", return_value={}) as reviewed_loader,
             mock.patch.object(build_store, "create_database", return_value=(0, 0, 0)) as create,
             mock.patch.object(Path, "stat", return_value=mock.Mock(st_size=0)),
         ):
             build_store.main()
         loader.assert_called_once_with(ROOT / "data" / "forecast_overrides.json")
         self.assertEqual(create.call_args.kwargs["forecast_overrides"], self.overrides)
+        reviewed_loader.assert_called_once_with(ROOT / "data" / "forecast_check_reviewed.json")
+        self.assertEqual(create.call_args.kwargs["forecast_reviewed"], {})
 
 
 class SplitAdjustmentTest(unittest.TestCase):

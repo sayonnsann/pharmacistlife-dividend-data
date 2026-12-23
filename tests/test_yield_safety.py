@@ -278,3 +278,20 @@ def test_fetch_previous_never_stops_the_build(tmp_path, monkeypatch, capsys):
     with patch.object(fetcher, "download") as download:
         fetcher.fetch_previous(partial)
     download.assert_not_called()
+
+
+@pytest.mark.parametrize("included,days,price_as_of,held", [
+    ("2026-10-01", ["2026-10-01"], date(2026, 10, 1), False),
+    ("2026-10-01", ["2026-10-01"], date(2026, 9, 30), True),
+    ("2026-10-01", ["2026-10-01"], None, True),
+    ("2026-10-02", ["2026-10-01"], date(2026, 10, 30), True),
+    (None, ["2026-10-01"], date(2026, 10, 30), True),
+    # 別の分割への保留は残す（順番が逆でも同じ）。
+    ("2026-10-01", ["2026-10-01", "2026-11-02"], date(2026, 10, 30), True),
+    ("2026-10-01", ["2026-09-01", "2026-10-01"], date(2026, 10, 30), True),
+])
+def test_override_that_includes_a_split_lifts_only_that_hold(included, days, price_as_of, held):
+    record = dict(ADJUSTED_FC, _overrideIncludesSplit=included)
+    events = [event(day=day, old=1, new=5) for day in days]
+    assert bool(safety.forecast_hold_reason(
+        record, events, TODAY, forecast_basis="raw", price_as_of=price_as_of)) is held

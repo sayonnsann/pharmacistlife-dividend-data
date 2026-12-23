@@ -172,6 +172,13 @@ def load_forecast_overrides(path: Path) -> dict[str, Any]:
                 raise ValueError(f"{path}: {code} {key}は文字列が必要です")
         for key in ("asOf", "reviewedAt"):
             date.fromisoformat(entry[key])
+        # 任意: この額が既に織り込んでいる分割の効力日。利回りの保留を外すのに使う。
+        if "includesSplitEffectiveDate" in entry:
+            included = entry["includesSplitEffectiveDate"]
+            if (not isinstance(included, str)
+                    or date.fromisoformat(included).isoformat() != included):
+                raise ValueError(
+                    f"{path}: {code} includesSplitEffectiveDateはYYYY-MM-DDが必要です")
     return overrides
 
 
@@ -232,7 +239,9 @@ def apply_forecast_override(
         return record
     if finite_number(record.get("forecastDividend")) == entry["forecastDividend"]:
         print(f"{code}: 上書き不要(取得元が追いついた)")
-        return record
+        # 額は台帳と同じなので、織り込み済みの分割の記録だけを引き継ぐ。
+        included = entry.get("includesSplitEffectiveDate")
+        return dict(record, _overrideIncludesSplit=included) if included else record
     result = dict(record)
     result.update({
         "forecastDividend": entry["forecastDividend"],
@@ -244,6 +253,7 @@ def apply_forecast_override(
         "forecastEvidence": entry["evidence"],
         "forecastAsOf": entry["asOf"],
         "forecastReviewedAt": entry["reviewedAt"],
+        "_overrideIncludesSplit": entry.get("includesSplitEffectiveDate"),
     })
     # 旧配当から算出された取得元の調整済み額は使わない。
     # 分割係数・効力日は維持し、新しい内訳を既存処理で株価基準へ揃える。

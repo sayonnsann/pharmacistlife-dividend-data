@@ -169,6 +169,28 @@ class ForecastOverrideTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build_store.load_forecast_overrides(path)
 
+    def test_included_split_date_is_validated_and_passed_on(self) -> None:
+        for value in ("2026-10-1", "20261001", "", None, 20261001):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "overrides.json"
+                path.write_text(json.dumps({"schemaVersion": 1, "overrides": {
+                    "7811": dict(self.overrides["7811"], includesSplitEffectiveDate=value)}}))
+                with self.assertRaises(ValueError):
+                    build_store.load_forecast_overrides(path)
+        plain = self.overrides["7811"]
+        entry = dict(plain, includesSplitEffectiveDate="2026-10-01")
+        same = dict(self.record, forecastDividend=entry["forecastDividend"])
+        for record in (self.record, same):
+            applied = build_store.apply_forecast_override("7811", record, {"7811": entry})
+            self.assertEqual(applied["_overrideIncludesSplit"], "2026-10-01")
+            self.assertNotIn("_overrideIncludesSplit", record)
+            untouched = build_store.apply_forecast_override("7811", record, {"7811": plain})
+            self.assertIsNone(untouched.get("_overrideIncludesSplit"))
+        # 年度が違えば台帳は当たらないので、記録も引き継がない。
+        other = dict(self.record, forecastFiscalYear=2028)
+        self.assertNotIn("_overrideIncludesSplit", build_store.apply_forecast_override(
+            "7811", other, {"7811": entry}))
+
     def test_empty_source_url_is_allowed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             entry = dict(self.overrides["7811"], sourceUrl="")

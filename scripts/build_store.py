@@ -176,7 +176,7 @@ def load_forecast_overrides(path: Path) -> dict[str, Any]:
 
 
 def load_forecast_reviewed(path: Path) -> dict[str, Any]:
-    """予想の年間を確認した会社の台帳。集計専用で、不正な入力はビルド前に検出する。"""
+    """予想の年間を確認した会社の台帳。集計専用。不正な入力は例外にし、呼び出し側が空として続ける。"""
     if not path.exists():
         print(f"予想の年間の確認済み台帳なし: {path}")
         return {}
@@ -201,6 +201,17 @@ def load_forecast_reviewed(path: Path) -> dict[str, Any]:
         for key in ("asOf", "reviewedAt"):
             date.fromisoformat(entry[key])
     return reviewed
+
+
+def forecast_reviewed_or_empty(path: Path) -> dict[str, Any]:
+    """ログの集計だけに使う台帳なので、壊れていても日次の生成は止めない。"""
+    try:
+        return load_forecast_reviewed(path)
+    except (OSError, ValueError, TypeError) as error:
+        yield_safety.summary(
+            "予想の年間の確認済み台帳を読めません（全社を未確認として続行）: "
+            f"{type(error).__name__}", warning=True)
+        return {}
 
 
 def apply_forecast_override(
@@ -3600,7 +3611,7 @@ def main() -> None:
     share_event_ledger = load_stock_actions(stock_action_paths, as_of=date(9999, 12, 31))
     forecasts = load_forecasts(args.forecasts)
     forecast_overrides = load_forecast_overrides(args.forecast_overrides)
-    forecast_reviewed = load_forecast_reviewed(args.forecast_reviewed)
+    forecast_reviewed = forecast_reviewed_or_empty(args.forecast_reviewed)
     count, matched, frozen = create_database(
         args.output,
         financials,

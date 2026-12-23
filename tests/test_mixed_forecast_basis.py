@@ -847,3 +847,14 @@ def test_load_forecast_reviewed(tmp_path):
         with pytest.raises(ValueError):
             store.load_forecast_reviewed(path)
     assert store.load_forecast_reviewed(store.DEFAULT_FORECAST_REVIEWED)
+
+
+@pytest.mark.parametrize("text", ["{", "[]", '{"schemaVersion": 2, "reviewed": {}}'])
+def test_broken_reviewed_ledger_does_not_stop_the_build(tmp_path, capsys, monkeypatch, text):
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    path = tmp_path / "reviewed.json"
+    path.write_text(text, encoding="utf-8")
+    assert store.forecast_reviewed_or_empty(path) == {}
+    output = capsys.readouterr().out
+    assert output.startswith("::warning::予想の年間の確認済み台帳を読めません")
+    assert str(tmp_path) not in output

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "note": "予想の年間を決算短信で確認した会社。実行ログの確認一覧で「確認済み」に数えるためだけに使い、画面の値は変えない。予想の年度と年間の額が同じ間だけ有効。forecastDividendは分割後の基準の年間額（円）。",
+  "reviewed": {
+    "1815": {"fiscalYear": 2027, "forecastDividend": 115, "asOf": "2026-11-13", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/18150/140120261112577381.pdf"},
+    "1847": {"fiscalYear": 2027, "forecastDividend": 180, "asOf": "2026-11-12", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/18470/140120261110572200.pdf"},
+    "1899": {"fiscalYear": 2026, "forecastDividend": 140, "asOf": "2026-11-06", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/18990/140120261106567011.pdf"},
+    "1982": {"fiscalYear": 2027, "forecastDividend": 110, "asOf": "2026-11-11", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/19820/140120261111572633.pdf"},
+    "2108": {"fiscalYear": 2027, "forecastDividend": 90, "asOf": "2026-11-11", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/21080/140120261110570852.pdf"},
+    "2282": {"fiscalYear": 2027, "forecastDividend": 60, "asOf": "2026-11-02", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/22820/140120261101562006.pdf"},
+    "2436": {"fiscalYear": 2026, "forecastDividend": 8, "asOf": "2026-11-12", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/24360/140120261112574960.pdf"},
+    "3374": {"fiscalYear": 2027, "forecastDividend": 77, "asOf": "2026-11-13", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/33740/140120261112575446.pdf"},
+    "3482": {"fiscalYear": 2026, "forecastDividend": 98, "asOf": "2026-10-30", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/34820/140120261030560990.pdf"},
+    "378A": {"fiscalYear": 2027, "forecastDividend": 21, "asOf": "2026-11-13", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/378A0/140120261112576943.pdf"},
+    "3964": {"fiscalYear": 2026, "forecastDividend": 82, "asOf": "2026-11-10", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/39640/140120261109569404.pdf"},
+    "4374": {"fiscalYear": 2026, "forecastDividend": 15.5, "asOf": "2026-11-12", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/43740/140120261112574725.pdf"},
+    "4380": {"fiscalYear": 2027, "forecastDividend": 13, "asOf": "2026-12-15", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/43800/140120261214595896.pdf"},
+    "4667": {"fiscalYear": 2027, "forecastDividend": 15, "asOf": "2026-11-11", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/46670/140120261110572278.pdf"},
+    "4923": {"fiscalYear": 2027, "forecastDividend": 20, "asOf": "2026-11-04", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/49230/140120261104563941.pdf"},
+    "5078": {"fiscalYear": 2027, "forecastDividend": 80, "asOf": "2026-10-15", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/50780/140120260918538843.pdf"},
+    "5232": {"fiscalYear": 2027, "forecastDividend": 40, "asOf": "2026-11-11", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/52320/140120261110571375.pdf"},
+    "5821": {"fiscalYear": 2027, "forecastDividend": 57, "asOf": "2026-11-04", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/58210/140120261104563932.pdf"},
+    "7425": {"fiscalYear": 2026, "forecastDividend": 40, "asOf": "2026-11-10", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/74250/140120260908532997.pdf"},
+    "7685": {"fiscalYear": 2026, "forecastDividend": 27, "asOf": "2026-11-13", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/76850/140120261113578953.pdf"},
+    "7911": {"fiscalYear": 2027, "forecastDividend": 29, "asOf": "2026-11-13", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/79110/140120261112577195.pdf"},
+    "7921": {"fiscalYear": 2027, "forecastDividend": 60, "asOf": "2026-09-29", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/79210/140120260928540809.pdf"},
+    "8050": {"fiscalYear": 2027, "forecastDividend": 120, "asOf": "2026-11-10", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/80500/140120261109570100.pdf"},
+    "8360": {"fiscalYear": 2027, "forecastDividend": 32.6, "asOf": "2026-11-13", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/83600/140120261112576883.pdf"},
+    "8818": {"fiscalYear": 2027, "forecastDividend": 30, "asOf": "2026-10-30", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/88180/140120261026556330.pdf"},
+    "9687": {"fiscalYear": 2027, "forecastDividend": 64, "asOf": "2026-10-30", "reviewedAt": "2026-12-23", "sourceUrl": "https://www2.jpx.co.jp/disc/96870/140120261030560588.pdf"}
+  }
+}

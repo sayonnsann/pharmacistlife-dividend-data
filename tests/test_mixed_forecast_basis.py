@@ -31,7 +31,8 @@ def split(day="2026-10-01", *, code="1234", new=2, old=1, record_date=None):
 
 
 def build(tmp_path, records=None, events=None, *, today=TODAY, overrides=None,
-          fiscal_month=3, stock_actions=None, share_ledger=None, series=None):
+          fiscal_month=3, stock_actions=None, share_ledger=None, series=None,
+          reviewed=None):
     records = records if records is not None else {"1234": dict(RECORD)}
     events = events if events is not None else [split()]
     original = copy.deepcopy(records)
@@ -53,7 +54,8 @@ def build(tmp_path, records=None, events=None, *, today=TODAY, overrides=None,
         store.create_database(
             path, [{"code": code, "name": code} for code in records], {}, {}, records,
             [Path("fixture")] * 4, "fixture.csv", today=today,
-            forecast_overrides=overrides, public_events_path=public,
+            forecast_overrides=overrides, forecast_reviewed=reviewed,
+            public_events_path=public,
             stock_actions_by_code=stock_actions,
             share_event_ledger_by_code=share_ledger,
             fiscal_by_code=annual_report_fixture({
@@ -367,7 +369,8 @@ def test_main_passes_ledger_including_future_rows(monkeypatch):
     monkeypatch.setattr(store, "load_stock_actions", fake_load)
     monkeypatch.setattr(store, "create_database", fake_create)
     for name in ("load_json", "load_tickers", "load_fiscal_dividends",
-                 "load_calendar_dividends", "load_forecasts", "load_forecast_overrides"):
+                 "load_calendar_dividends", "load_forecasts", "load_forecast_overrides",
+                 "load_forecast_reviewed"):
         monkeypatch.setattr(store, name, lambda *a, **k: {})
     monkeypatch.setattr(sys, "argv", ["build_store.py"])
     with pytest.raises(SystemExit):
@@ -666,3 +669,181 @@ def test_forecast_check_unreadable_period(changes, counted):
     expected = (UNREADABLE, False) if counted else None
     assert classify(changes) == expected
     assert classify(changes, events=[]) == expected     # イベントの有無で絞らない
+
+
+# --- 効力日の位置で見る確認一覧（表示値は変えない） ---
+LATE = store.FORECAST_CHECK_LATE_EFFECTIVE
+NEAR = store.FORECAST_CHECK_NEAR_RATIO
+# 3月期。中間の基準日は2026-09-30。足し算の合う年間。
+ADDED_UP = dict(forecastDividend=255, forecastInterimDividend=120,
+                forecastFinalDividend=135, forecastPeriod="2027年3月期(予)",
+                forecastFiscalYear=2027, lastFetchedAt="2026-08-01")
+FINAL_ONLY = dict(ADDED_UP, forecastDividend=135, forecastInterimDividend=120)
+
+
+def effective(changes=None, *, events=None, ledger=(), previous=100, fiscal_month=3):
+    record = dict(ADDED_UP, **(changes or {}))
+    original = copy.deepcopy(record)
+    result = store.classify_forecast_effective_check(
+        record, [split("2026-09-30")] if events is None else events, ledger,
+        fiscal_month=fiscal_month, previous_annual=previous)
+    assert record == original
+    return result
+
+
+@pytest.mark.parametrize("previous_end,interim", [
+    (date(2026, 3, 31), date(2026, 9, 30)),
+    (date(2025, 12, 31), date(2026, 6, 30)),
+    (date(2026, 2, 28), date(2026, 8, 31)),
+    (date(2025, 8, 31), date(2026, 2, 28)),
+    (date(2027, 8, 31), date(2028, 2, 29)),
+    (date(2026, 3, 20), date(2026, 9, 20)),   # 20日締め
+    (date(2026, 9, 20), date(2027, 3, 20)),
+    (date(2026, 8, 30), date(2027, 2, 28)),
+])
+def test_forecast_interim_date(previous_end, interim):
+    assert store.forecast_interim_date(previous_end) == interim
+
+
+@pytest.mark.parametrize("day,category", [
+    ("2026-03-31", None), ("2026-04-01", NEAR),
+    ("2026-09-30", NEAR), ("2026-10-01", LATE),
+    ("2027-03-31", LATE), ("2027-04-01", None),
+])
+def test_forecast_effective_check_boundaries(day, category):
+    assert effective(events=[split(day)]) == category
+    assert effective(events=[], ledger=[ledger_row(day)]) == category
+
+
+@pytest.mark.parametrize("changes", [
+    {},                                            # 足し算が合う
+    {"forecastFinalDividend": None},
+    FINAL_ONLY,                                    # 期末分だけ
+    {"forecastDividend": None},
+    {"forecastSplitFactor": 2},
+    {"forecastSource": "manual_override"},
+])
+def test_forecast_effective_check_late_ignores_shape(changes):
+    assert effective(changes, events=[split("2026-10-01")], previous=None) == LATE
+
+
+@pytest.mark.parametrize("annual,previous,category", [
+    (255, 100, NEAR),      # 分割前の額のまま
+    (135, 100, None),
+    (141, 100, None),      # sqrt(2)より小さい
+    (142, 100, NEAR),
+    (50, 100, None),       # 減る方向は見ない
+    (255, None, None), (255, 0, None), (255, -1, None),
+    (None, 100, None), (0, 100, None),
+])
+def test_forecast_effective_check_near_ratio(annual, previous, category):
+    assert effective({"forecastDividend": annual}, previous=previous) == category
+
+
+def test_forecast_effective_check_merges_events_by_day():
+    # 重ねて掛けると比率4になり、142は比率に近くなくなる
+    both = dict(events=[split("2026-07-01")], ledger=[ledger_row("2026-07-01")])
+    assert effective({"forecastDividend": 180}, **both) == NEAR
+    assert effective({"forecastDividend": 180},
+                     events=[split("2026-07-01"), split("2026-08-01")]) is None
+    assert effective({"forecastDividend": 201},
+                     events=[split("2026-07-01"), split("2026-08-01")]) == NEAR
+    # 1件でも基準日より後なら「後」の区分
+    assert effective(events=[split("2026-07-01"), split("2026-10-01")]) == LATE
+
+
+def test_forecast_effective_check_consolidation_and_unreadable():
+    consolidation = split("2026-07-01", new=1, old=10)
+    assert effective(events=[consolidation]) is None
+    assert effective(events=[split("2026-10-01", new=1, old=10)]) == LATE
+    assert effective({"forecastPeriod": "FY2026"}) is None
+    assert effective(events=[]) is None
+
+
+def reviewed_entry(year=2027, annual=255):
+    return dict(fiscalYear=year, forecastDividend=annual, asOf="2026-10-01",
+                reviewedAt="2026-10-02", sourceUrl="https://example.invalid/a.pdf")
+
+
+@pytest.mark.parametrize("entry,confirmed", [
+    (None, False), (reviewed_entry(), True),
+    (reviewed_entry(annual=255.004), True),
+    (reviewed_entry(annual=255.1), False),
+    (reviewed_entry(year=2026), False),
+])
+def test_forecast_check_reviewed(entry, confirmed):
+    reviewed = {} if entry is None else {"1234": entry}
+    for overrides, ledger in (({}, reviewed), (reviewed, {})):
+        assert store.forecast_check_reviewed(
+            "1234", ADDED_UP, overrides, ledger) is confirmed
+
+
+def effective_line(output):
+    return next(line for line in output.splitlines()
+                if line.startswith("予想の年間の確認一覧(効力日):"))
+
+
+def test_forecast_effective_check_summary_has_no_amounts(tmp_path, monkeypatch):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    records = {code: dict(ADDED_UP) for code in ("1111", "2222", "3333", "4444")}
+    events = [split("2026-10-01", code=code) for code in ("1111", "2222")]
+    events += [split("2026-07-01", code=code) for code in ("3333", "4444")]
+    _, output = build(tmp_path, records, events, series={2026: 100},
+                      reviewed={"2222": reviewed_entry(), "4444": reviewed_entry(),
+                                "3333": reviewed_entry(annual=200)})
+    expected = (
+        "予想の年間の確認一覧(効力日): "
+        f"{LATE}=未確認1社/確認済み1社 {NEAR}=未確認1社/確認済み1社 / "
+        f"{LATE}・未確認: 1111 / {NEAR}・未確認: 3333 / "
+        f"{LATE}・確認済み: 2222 / {NEAR}・確認済み: 4444")
+    assert effective_line(output) == expected
+    assert expected in summary.read_text()
+
+
+def test_forecast_effective_check_counts_applied_override_only(tmp_path):
+    overrides = store.load_forecast_overrides(ROOT / "data/forecast_overrides.json")
+    entry = overrides["7649"]
+    for year, counts in ((entry["fiscalYear"], "未確認0社/確認済み1社"),
+                         (entry["fiscalYear"] + 1, "未確認1社/確認済み0社")):
+        directory = tmp_path / str(year)
+        directory.mkdir()
+        record = dict(SUGI_SHAPE, forecastFiscalYear=year,
+                      forecastPeriod=f"{year}年2月期(予)")
+        _, output = build(directory, {"7649": record},
+                          [split(f"{year - 1}-09-01", code="7649")],
+                          fiscal_month=2, overrides={"7649": entry})
+        assert f"{LATE}={counts}" in effective_line(output)
+        # 既存の4区分は、当たった上書きを今までどおり数えない
+        assert f"{MISMATCH}={int(year != entry['fiscalYear'])}社" in check_line(output)
+
+
+def test_forecast_effective_check_does_not_change_payloads(tmp_path):
+    for name in ("with", "without"):
+        (tmp_path / name).mkdir()
+    events = [split("2026-10-01")]
+    listed, output = build(tmp_path / "with", {"1234": dict(ADDED_UP)}, events)
+    with patch.object(store, "classify_forecast_effective_check", return_value=None):
+        unlisted, _ = build(tmp_path / "without", {"1234": dict(ADDED_UP)}, events)
+    assert "1234" in effective_line(output)
+    assert listed == unlisted
+
+
+def test_load_forecast_reviewed(tmp_path):
+    path = tmp_path / "reviewed.json"
+    assert store.load_forecast_reviewed(path) == {}
+    good = dict(schemaVersion=1, reviewed={"1234": reviewed_entry()})
+    path.write_text(json.dumps(good))
+    assert store.load_forecast_reviewed(path) == good["reviewed"]
+    for bad in (
+        "{", "[]", json.dumps(dict(good, schemaVersion=2)),
+        json.dumps(dict(good, reviewed=[])),
+        json.dumps(dict(good, reviewed={"12": reviewed_entry()})),
+        json.dumps(dict(good, reviewed={"1234": reviewed_entry(year="2027")})),
+        json.dumps(dict(good, reviewed={"1234": reviewed_entry(annual=None)})),
+        json.dumps(dict(good, reviewed={"1234": dict(reviewed_entry(), asOf="x")})),
+    ):
+        path.write_text(bad)
+        with pytest.raises(ValueError):
+            store.load_forecast_reviewed(path)
+    assert store.load_forecast_reviewed(store.DEFAULT_FORECAST_REVIEWED)

@@ -1,4 +1,5 @@
 import contextlib
+import dataclasses
 import importlib.util
 import io
 import json
@@ -1891,6 +1892,7 @@ class EventDrivenQueueTest(unittest.TestCase):
         for names in (
             ("log_pending_summary", "log_recovery_summary", "collect_revision_codes"),
             ("log_recovery_roster_summary",),
+            ("log_rotation_backlog",),
         ):
             with self.subTest(names=names):
                 broken_files, broken_stdout, broken_stderr = run(True, names)
@@ -3081,6 +3083,67 @@ class EventBusySeasonTest(unittest.TestCase):
                 self.assertEqual(output.getvalue(),
                     "集計(名簿) 経過日数別: 0〜7日=0 8〜14日=0 15〜30日=0 31日〜=0 "
                     f"読めず={unreadable} gaveUp={gave_up} 合計={len(recovery)} 最古since=なし\n")
+
+    def test_rotation_backlog_counts_only_companies_waiting_for_rotation(self):
+        date = fetch_forecasts.date
+        event = fetch_forecasts.latest_event(3, date(2026, 12, 23))
+        announced = event.announced_on
+        before = (announced - fetch_forecasts.timedelta(days=1)).isoformat()
+        fetched = {
+            "1001": before, "1002": announced.isoformat(), "1003": None,
+            "1004": before, "1005": before, "1006": before, "1007": before,
+            "1008": "2026-09-01",
+        }
+        candidates = [
+            dataclasses.replace(
+                candidate(code, last_fetched=last), event=None if code == "1008" else event)
+            for code, last in fetched.items()
+        ]
+        # 1004=A段の持ち越し、1005=B段の持ち越し、1006=名簿、1007=諦めた名簿
+        revision = disclosure("1004", "dividend_revision", "2026-11-13", edinet_code="E91004")
+        summary = disclosure("1005", "earnings_summary", "2026-11-13", edinet_code="E91005")
+        state = {
+            "stocks": {code: {"lastFetchedAt": last, "forecastDividend": 83.25}
+                       for code, last in fetched.items() if last},
+            "events": {
+                "seen": {},
+                "pending": {
+                    item.event_id: fetch_forecasts.pending_record(item, date(2026, 11, 14))
+                    for item in (revision, summary)
+                } | {"broken": None},
+                "recovery": {
+                    "1006": {"since": "2026-12-22", "attempts": 0},
+                    "1007": {"since": "2026-12-22", "attempts": 5, "gaveUp": True},
+                },
+            },
+        }
+        saved = json.dumps(state, sort_keys=True)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            fetch_forecasts.log_rotation_backlog(state, candidates)
+        self.assertEqual(json.dumps(state, sort_keys=True), saved)
+        text = output.getvalue()
+        month = before[:7]
+        same = 1 if announced.isoformat()[:7] == month else 0
+        months = {"2026-09": 1, month: 5 + same}
+        if not same:
+            months[announced.isoformat()[:7]] = 1
+        self.assertEqual(text,
+            "集計(巡回待ち) 巡回だけが頼り=3 持ち越しか名簿で待機=3 対象=8 "
+            "取得日なし=1 最古の取得日=2026-09-01\n"
+            "集計(巡回待ち) 取得日の月別: "
+            + " ".join(f"{key}={value}" for key, value in sorted(months.items())) + "\n")
+        for secret in ("100", "83.25"):
+            self.assertNotIn(secret, text)
+
+    def test_rotation_backlog_without_companies(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            fetch_forecasts.log_rotation_backlog(
+                {"stocks": {}, "events": fetch_forecasts.empty_event_state()}, [])
+        self.assertEqual(output.getvalue(),
+            "集計(巡回待ち) 巡回だけが頼り=0 持ち越しか名簿で待機=0 対象=0 "
+            "取得日なし=0 最古の取得日=なし\n集計(巡回待ち) 取得日の月別: なし\n")
 
     def test_recovery_since_unreadable_shapes_are_unknown(self):
         for recovery in ({}, {"1234": None}, {"1234": []}, {"1234": {}},

@@ -1638,6 +1638,53 @@ def log_recovery_roster_summary(recovery: dict[str, Any], today: date) -> None:
           f"最古since={oldest.isoformat() if oldest is not None else 'なし'}")
 
 
+def log_rotation_backlog(
+    state: dict[str, Any], candidates: list[Candidate],
+) -> None:
+    """保存後の「取得が古いまま待っている会社」を数える。コード・予想値は出さない。
+
+    待ち = 直近の決算発表日（近似）より前に取得したきりの会社。持ち越しか名簿に
+    載っていれば枠で拾われるので、どちらにも無く巡回だけが頼りの会社と分ける。
+    """
+    block = event_state(state)
+    by_code, by_edinet = index_candidates(candidates)
+    queued = {
+        code for code, raw in block["recovery"].items()
+        if not (isinstance(raw, dict) and raw.get("gaveUp"))
+    }
+    for event_id, raw in block["pending"].items():
+        item = parse_pending_event(event_id, raw)
+        candidate = (match_candidate(item.event, by_code, by_edinet)
+                     if item is not None else None)
+        if candidate is not None:
+            queued.add(candidate.code)
+    waiting = in_queue = never = 0
+    oldest: date | None = None
+    months: dict[str, int] = {}
+    for candidate in candidates:
+        last = parse_fetched_date(state["stocks"].get(candidate.code))
+        if last is None:
+            never += 1
+        else:
+            oldest = last if oldest is None else min(oldest, last)
+            month = f"{last:%Y-%m}"
+            months[month] = months.get(month, 0) + 1
+        if candidate.event is None or (
+            last is not None and last >= candidate.event.announced_on
+        ):
+            continue
+        if candidate.code in queued:
+            in_queue += 1
+        else:
+            waiting += 1
+    print(f"集計(巡回待ち) 巡回だけが頼り={waiting} 持ち越しか名簿で待機={in_queue} "
+          f"対象={len(candidates)} 取得日なし={never} "
+          f"最古の取得日={oldest.isoformat() if oldest is not None else 'なし'}")
+    print("集計(巡回待ち) 取得日の月別: "
+          + (" ".join(f"{month}={count}" for month, count in sorted(months.items()))
+             or "なし"))
+
+
 def collect_revision_codes(
     events: list[DisclosureEvent], by_code: dict[str, Candidate],
     by_edinet: dict[str, Candidate],
@@ -2534,6 +2581,10 @@ def main() -> None:
         print(f"集計失敗（続行）: {type(error).__name__}", file=sys.stderr)
     try:
         log_recovery_roster_summary(state["events"]["recovery"], args.today)
+    except Exception as error:
+        print(f"集計失敗（続行）: {type(error).__name__}", file=sys.stderr)
+    try:
+        log_rotation_backlog(state, candidates)
     except Exception as error:
         print(f"集計失敗（続行）: {type(error).__name__}", file=sys.stderr)
     if feed_events:

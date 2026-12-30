@@ -91,12 +91,13 @@ def test_basis_precedence_fallback_and_timezone():
 def test_union_is_guard_only_deduplicated_and_keeps_existing_without_public():
     old = dict(securityCode="6787", effectiveDate="2026-11-02", oldShares=1,
                newShares=2, action="split")
-    assert safety.guard_events([old], []) == [old]
-    assert safety.guard_events([old], [event("6787", "2026-11-02", 1, 2)]) == [old]
+    day = date(2026, 11, 2)
+    assert safety.guard_events([old], [], day) == [old]
+    assert safety.guard_events([old], [event("6787", "2026-11-02", 1, 2)], day) == [old]
     active = [dict(code="6574", execution_date="2026-10-29", ratio=.1, active=True)]
     assert store.yield_split_guard_reason("6574", 1, 1, [], active) == "kouhaitou_split_unreflected"
-    assert safety.guard_events([old, old], [event("6787", "2026-11-02", 2, 4)]) == [old]
-    merged = safety.guard_events([old], [event()])
+    assert safety.guard_events([old, old], [event("6787", "2026-11-02", 2, 4)], day) == [old]
+    merged = safety.guard_events([old], [event()], day)
     assert store.yield_split_guard_reason("6574", 1, 1, merged, active) is None
     assert len(merged) == 2 and len([old]) == 1
     assert safety.hold_actual("kouhaitou_split_unreflected")
@@ -295,3 +296,56 @@ def test_override_that_includes_a_split_lifts_only_that_hold(included, days, pri
     events = [event(day=day, old=1, new=5) for day in days]
     assert bool(safety.forecast_hold_reason(
         record, events, TODAY, forecast_basis="raw", price_as_of=price_as_of)) is held
+
+
+@pytest.mark.parametrize("old,new,ratio", [(1, 10, 10), (10, 1, .1)])
+@pytest.mark.parametrize("day,held", [("2026-11-02", True), ("2026-11-01", False)])
+def test_registered_action_counts_as_reflected_only_from_its_effective_date(
+        tmp_path, old, new, ratio, day, held):
+    # 株価は権利落ち日(10/29)に切り替わり、配当の換算は効力日から。
+    active = [dict(code="6574", execution_date="2026-10-29", ratio=ratio, active=True)]
+    row = event(day=day, old=old, new=new)
+    actual, _, payload, _ = build(tmp_path, events=[row], active=active)
+    assert (actual is None) is held and (payload["dividendYield"] is None) is held
+    # 台帳側(existing)に未来の行が混ざっても同じ。
+    ledger = dict(securityCode="6574", effectiveDate=day, oldShares=old, newShares=new, action="split")
+    assert bool(safety.guard_events([ledger], [], TODAY)) is not held
+
+
+def test_registered_future_split_without_price_switch_keeps_the_actual_yield(tmp_path):
+    actual, _, payload, _ = build(tmp_path, events=[event(day="2026-11-02", old=1, new=10)], active=[])
+    assert actual == payload["dividendYield"] == .1
+    other = [dict(code="6787", execution_date="2026-10-29", ratio=10, active=True)]
+    assert build(tmp_path, events=[event(day="2026-11-02", old=1, new=10)], active=other)[0] == .1
+
+
+@pytest.mark.parametrize("ratio", [10, .1])
+def test_forecast_yield_is_held_while_the_price_side_action_is_unreflected(tmp_path, ratio, capsys):
+    fc = dict(forecastDividend=1, forecastFiscalYear=2027, forecastPeriod="2027年3月期",
+              lastFetchedAt="2026-11-01")
+    active = [dict(code="6574", execution_date="2026-10-29", ratio=ratio, active=True)]
+    held = build(tmp_path, events=[], active=active, forecast=fc)
+    assert held[1] is None and held[2]["forecastYield"] is None
+    assert held[2]["forecastYieldHoldReason"] == safety.SPLIT_UNREFLECTED
+    assert held[2]["forecastDividend"] == 1
+    assert "株価側の分割が未反映: 1社" in capsys.readouterr().out
+    old, new = (1, 10) if ratio > 1 else (10, 1)
+    shown = build(tmp_path, events=[event(day="2026-11-01", old=old, new=new)], active=active, forecast=fc)
+    assert shown[1] == .1 and "forecastYieldHoldReason" not in shown[2]
+    assert build(tmp_path, events=[], active=[{**active[0], "active": False}], forecast=fc)[1] == .1
+
+
+@pytest.mark.parametrize("included,executions,price_as_of,held", [
+    ("2026-11-01", ["2026-10-29"], date(2026, 10, 30), False),
+    ("2026-11-02", ["2026-10-29"], date(2026, 10, 30), True),   # 効力日前
+    ("2026-11-01", ["2026-10-29"], None, True),
+    ("2026-11-01", ["2026-10-29"], date(2026, 10, 28), True),   # 株価が切り替わる前の日付
+    ("2026-11-01", ["2026-10-24"], date(2026, 10, 30), True),   # 別の分割
+    ("2026-11-01", ["2026-10-29", "2026-09-01"], date(2026, 10, 30), True),
+    (None, ["2026-10-29"], date(2026, 10, 30), True),
+])
+def test_override_that_includes_the_unreflected_split_is_shown(included, executions, price_as_of, held):
+    record = dict(_overrideIncludesSplit=included)
+    rows = [dict(execution_date=day) for day in executions]
+    assert bool(safety.forecast_split_hold(record, rows, TODAY, price_as_of=price_as_of)) is held
+    assert safety.forecast_split_hold(record, [], TODAY, price_as_of=price_as_of) is None

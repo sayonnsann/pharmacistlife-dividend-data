@@ -1551,14 +1551,12 @@ def daily_csv_yield_numerator(
     return raw
 
 
-def yield_split_guard_reason(
-    code: str, series_latest: float, previous: float | None,
-    events: list[dict[str, Any]], active_adjustments: list[dict[str, Any]] | None,
-) -> str | None:
-    """分割取り込み漏れの疑い。棒を修正せず旧分子の使用理由を返す。"""
-    old = finite_number(previous)
-    if old is None or old <= 0:
-        return None
+def unreflected_splits(
+    code: str, events: list[dict[str, Any]],
+    active_adjustments: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """株価側で検出済みなのに、台帳・公開イベントに対応する行が無い分割・併合。"""
+    result = []
     for item in active_adjustments or []:
         if item.get("code") != code or item.get("active", True) is not True:
             continue
@@ -1575,7 +1573,20 @@ def yield_split_guard_reason(
             for event in events
         )
         if not reflected:
-            return "kouhaitou_split_unreflected"
+            result.append(item)
+    return result
+
+
+def yield_split_guard_reason(
+    code: str, series_latest: float, previous: float | None,
+    events: list[dict[str, Any]], active_adjustments: list[dict[str, Any]] | None,
+) -> str | None:
+    """分割取り込み漏れの疑い。棒を修正せず旧分子の使用理由を返す。"""
+    old = finite_number(previous)
+    if old is None or old <= 0:
+        return None
+    if unreflected_splits(code, events, active_adjustments):
+        return yield_safety.SPLIT_UNREFLECTED
     relative = finite_number(series_latest / old)
     if relative is None or relative <= 0:
         return None
@@ -2815,7 +2826,7 @@ def create_database(
         raise
     previous_payloads = yield_safety.previous_payloads(database_path)
     yield_drops = []
-    forecast_holds = forecast_unknown_holds = 0
+    forecast_holds = forecast_unknown_holds = forecast_split_holds = 0
     mixed_basis_codes: dict[str, list[str]] = {
         "自動で直した": [], "空欄": [], "一覧のみ(中間=期末=年間)": [],
         MIXED_BASIS_NO_SHARE_EVENT: [],
@@ -2989,6 +3000,14 @@ def create_database(
                     forecast_basis=forecast_basis,
                     price_as_of=yield_safety.price_as_of_day(price_session_as_of),
                 ) if forecast_dividend is not None or mixed_category == "空欄" else None
+                split_guard_events = yield_safety.guard_events(
+                    stock_actions_by_code.get(code, []), public_events.get(code, []), today)
+                if forecast_hold is None and forecast_dividend is not None:
+                    forecast_hold = yield_safety.forecast_split_hold(
+                        forecast_record,
+                        unreflected_splits(code, split_guard_events, guard_split_adjustments),
+                        today, price_as_of=yield_safety.price_as_of_day(price_session_as_of))
+                    forecast_split_holds += forecast_hold is not None
                 if forecast_hold:
                     forecast_yield = None
                     forecast_holds += 1
@@ -3259,9 +3278,7 @@ def create_database(
                     )
                     guard_reason = yield_split_guard_reason(
                         code, numerator, previous,
-                        yield_safety.guard_events(stock_actions_by_code.get(code, []),
-                                                  public_events.get(code, [])),
-                        guard_split_adjustments,
+                        split_guard_events, guard_split_adjustments,
                     )
                     payload["dividendYieldBasis"] = {
                         "source": "fiscal_series",
@@ -3558,7 +3575,8 @@ def create_database(
         temporary_path.unlink(missing_ok=True)
         raise
 
-    yield_safety.summary(f"予想利回りの空欄化: {forecast_holds}社 / 基準日不明: {forecast_unknown_holds}社")
+    yield_safety.summary(f"予想利回りの空欄化: {forecast_holds}社 / 基準日不明: {forecast_unknown_holds}社"
+                         f" / 株価側の分割が未反映: {forecast_split_holds}社")
     yield_safety.summary(
         "予想の基準混在: "
         + " ".join(f"{category}={len(codes)}社" for category, codes in mixed_basis_codes.items())

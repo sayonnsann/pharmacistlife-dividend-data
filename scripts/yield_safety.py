@@ -13,6 +13,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 
+SPLIT_UNREFLECTED = "kouhaitou_split_unreflected"
+
+
 class PublicEventsError(ValueError):
     pass
 
@@ -150,8 +153,13 @@ def forecast_hold_reason(record, events, today, *, forecast_basis=None, price_as
     return None
 
 
-def guard_events(existing, public):
-    """Guard-only union. Never feed these records to split_adjustment()."""
+def guard_events(existing, public, today):
+    """Guard-only union. Never feed these records to split_adjustment().
+
+    効力日がtodayより後の出来事は数えない。配当の換算は効力日からなので、
+    権利落ち日から効力日の前日までは、台帳に登録済みでも分子は分割前のまま。
+    ここで「反映済み」に数えると、分割前の配当を分割後の株価で割ってしまう。
+    """
     def key(event):
         return (event["securityCode"], event["effectiveDate"],
                 Fraction(str(event["newShares"])) / Fraction(str(event["oldShares"])))
@@ -162,6 +170,8 @@ def guard_events(existing, public):
              oldShares=row["oldShares"], newShares=row["newShares"], action="split")
         for row in public]
     for event in [*existing, *converted]:
+        if iso_day(event["effectiveDate"]) > today:
+            continue
         identity = key(event)
         if identity not in seen:
             merged.append(event)
@@ -170,7 +180,24 @@ def guard_events(existing, public):
 
 
 def hold_actual(reason):
-    return reason == "kouhaitou_split_unreflected"
+    return reason == SPLIT_UNREFLECTED
+
+
+def forecast_split_hold(record, unreflected, today, *, price_as_of=None):
+    """株価は分割後なのに台帳へ未反映の間、予想利回りも空欄にする理由を返す。
+
+    手動上書きが、その分割を織り込み済みと記録していれば空欄にしない。上書きの
+    額が分割後の基準になるのは効力日からなので、効力日がtoday以前のときに限る。
+    """
+    if not unreflected:
+        return None
+    included = record.get("_overrideIncludesSplit") if isinstance(record, dict) else None
+    if included and price_as_of is not None and iso_day(included) <= today:
+        executions = [iso_day(item["execution_date"]) for item in unreflected]
+        if all(day <= price_as_of and 0 <= (iso_day(included) - day).days <= 7
+               for day in executions):
+            return None
+    return SPLIT_UNREFLECTED
 
 
 def previous_payloads(path):

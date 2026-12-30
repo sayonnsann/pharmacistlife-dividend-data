@@ -221,7 +221,8 @@ def notify_guards(api, report, summary_path):
     if audit_failed and not unreflected:
         raise CheckError("画面データの検査が不一致です。既存issueを維持します")
     body = split_tables(
-        f"{datetime.now(ZoneInfo('Asia/Tokyo')).date().isoformat()}の点検: 分割が台帳に入っていない疑いがあり、利回りの安全装置が働いています。\n\n"
+        f"{datetime.now(ZoneInfo('Asia/Tokyo')).date().isoformat()}の点検: 株価は分割後に切り替わりましたが、配当の換算がまだのため、利回りを空欄にしています。"
+        + "台帳に入っていない疑いがある銘柄と、登録済みで効力日を待っている銘柄（効力日に自動で戻ります）の両方を含みます。\n\n"
         + "検出日はkouhaitou-dbの execution_date（記録上の日付）です。旧分子は安全装置が選んだCSVの年間配当です。\n\n"
         + ("画面データの検査にも不一致があります。取り込む前に点検してください。\n\n" if audit_failed else "") + REVIEW_GUIDE,
         [("分割未反映の銘柄", GUARD_HEADERS, guard_rows(unreflected))]) if unreflected else None

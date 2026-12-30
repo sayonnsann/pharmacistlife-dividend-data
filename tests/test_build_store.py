@@ -1226,6 +1226,33 @@ class DisplayDerivedMetricsTest(unittest.TestCase):
         )
         self.assertEqual(value, 10.0)
 
+    def test_roe_year_end_is_null_when_latest_equity_is_not_positive(self) -> None:
+        """債務超過の年は、赤字でも黒字でも空欄。古い年の値でも代用しない。"""
+        for ratio in (-5.7, 0):
+            for income in (-960, 960):
+                with self.subTest(ratio=ratio, income=income):
+                    self.assertIsNone(
+                        build_store.roe_year_end(
+                            {
+                                "totalAssets": {"2025": 1000, "2026": 1000},
+                                "equityRatio": {"2025": 40, "2026": ratio},
+                                "netIncome": {"2025": 20, "2026": income},
+                            }
+                        )
+                    )
+
+    def test_roe_year_end_keeps_loss_with_positive_equity(self) -> None:
+        self.assertEqual(
+            build_store.roe_year_end(
+                {
+                    "totalAssets": {"2025": 1000, "2026": 1000},
+                    "equityRatio": {"2025": -10, "2026": 20},
+                    "netIncome": {"2025": 20, "2026": -50},
+                }
+            ),
+            -25.0,
+        )
+
     def test_roe_year_end_is_null_when_inputs_are_unavailable(self) -> None:
         self.assertIsNone(
             build_store.roe_year_end(

@@ -332,7 +332,9 @@ def roe_year_end(financial: dict[str, Any]) -> float | None:
 
     既存の ``roe`` は会社申告値（自己資本は期首・期末平均）なので、
     期末時点の比較用に、総資産×自己資本比率で自己資本を近似する。
-    3系列の年度が一致する値だけを使い、自己資本が0になる年度は除外する。
+    3系列の年度が一致する値だけを使う。最新の共通年度の自己資本が0以下なら、
+    割合に意味が無い（赤字÷マイナスでプラスに見える）ため空欄にする。
+    古い年度の値で代用すると最新の値に見えるので、さかのぼらない。
     """
     assets = financial.get("totalAssets")
     equity_ratio = financial.get("equityRatio")
@@ -348,8 +350,8 @@ def roe_year_end(financial: dict[str, Any]) -> float | None:
         if total_assets is None or ratio is None or income is None:
             continue
         equity = float(total_assets) * float(ratio) / 100
-        if equity == 0:
-            continue
+        if equity <= 0:
+            return None
         return round(float(income) / equity * 100, 2)
     return None
 
